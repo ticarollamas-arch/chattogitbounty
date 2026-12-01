@@ -1,0 +1,59 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="340" viewBox="0 0 1200 340" role="img" aria-label="ChatToGitBounty — Agente autônomo · Bug Bounty · Ferramentas · GitHub">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#070B14"/><stop offset="0.6" stop-color="#0D1526"/><stop offset="1" stop-color="#1A0B2E"/>
+    </linearGradient>
+    <linearGradient id="ac" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0" stop-color="#22D3EE"/><stop offset="0.55" stop-color="#8B5CF6"/><stop offset="1" stop-color="#EF4444"/>
+    </linearGradient>
+    <linearGradient id="tt" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0" stop-color="#F5F3FF"/><stop offset="0.6" stop-color="#C4B5FD"/><stop offset="1" stop-color="#A78BFA"/>
+    </linearGradient>
+    <radialGradient id="glow" cx="0.12" cy="0.5" r="0.38">
+      <stop offset="0" stop-color="#8B5CF6" stop-opacity="0.42"/><stop offset="1" stop-color="#8B5CF6" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="glowR" cx="0.95" cy="0.1" r="0.4">
+      <stop offset="0" stop-color="#EF4444" stop-opacity="0.18"/><stop offset="1" stop-color="#EF4444" stop-opacity="0"/>
+    </radialGradient>
+    <pattern id="grid" width="28" height="28" patternUnits="userSpaceOnUse">
+      <path d="M28 0H0V28" fill="none" stroke="#1E293B" stroke-width="1"/>
+    </pattern>
+  </defs>
+
+  <rect width="1200" height="340" rx="20" fill="url(#bg)"/>
+  <rect width="1200" height="340" rx="20" fill="url(#grid)" opacity="0.5"/>
+  <rect width="1200" height="340" rx="20" fill="url(#glow)"/>
+  <rect width="1200" height="340" rx="20" fill="url(#glowR)"/>
+
+  <g font-family="JetBrains Mono, Consolas, monospace" font-size="13" fill="#3F4A63">
+    <text x="830" y="60">$ ctgb --auto</text>
+    <text x="830" y="80">[ok] escopo carregado: program.json</text>
+    <text x="830" y="100">$ /prompt scanner de IDOR para API</text>
+    <text x="830" y="120">[i] ferramenta + README + zip prontos</text>
+    <text x="830" y="140">[✓] publicado no GitHub</text>
+  </g>
+
+  <g transform="translate(70 92)">
+    <path d="M78 0 146 39v78L78 156 10 117V39Z" fill="#070B14" stroke="url(#ac)" stroke-width="6"/>
+    <path d="M50 58l26 20-26 20" fill="none" stroke="#22D3EE" stroke-width="9" stroke-linecap="round" stroke-linejoin="round"/>
+    <path d="M84 102h28" stroke="#EF4444" stroke-width="9" stroke-linecap="round"/>
+  </g>
+
+  <text x="260" y="140" font-family="Segoe UI, Inter, Helvetica, Arial, sans-serif" font-size="52" font-weight="700" fill="url(#tt)">ChatToGitBounty</text>
+  <text x="260" y="184" font-family="Segoe UI, Inter, Helvetica, Arial, sans-serif" font-size="25" fill="#CBD5E1">Agente autônomo · Bug Bounty · Ferramentas · GitHub</text>
+  <text x="260" y="222" font-family="JetBrains Mono, Consolas, monospace" font-size="19" fill="#22D3EE">Groq · AppSec · DevSecOps · Red Team · CyberHuntLab</text>
+
+  <g font-family="Segoe UI, Inter, Helvetica, Arial, sans-serif" font-size="15" font-weight="600">
+    <rect x="260" y="246" width="150" height="34" rx="17" fill="#0F172A" stroke="#8B5CF6"/>
+    <text x="335" y="268" text-anchor="middle" fill="#C4B5FD">Groq · LLM</text>
+    <rect x="424" y="246" width="150" height="34" rx="17" fill="#0F172A" stroke="#EF4444"/>
+    <text x="499" y="268" text-anchor="middle" fill="#FCA5A5">Red Team</text>
+    <rect x="588" y="246" width="150" height="34" rx="17" fill="#0F172A" stroke="#22D3EE"/>
+    <text x="663" y="268" text-anchor="middle" fill="#67E8F9">Open Source</text>
+    <rect x="752" y="246" width="150" height="34" rx="17" fill="#0F172A" stroke="#A855F7"/>
+    <text x="827" y="268" text-anchor="middle" fill="#E9D5FF">Agente CLI</text>
+  </g>
+
+  <text x="1130" y="314" text-anchor="end" font-family="Segoe UI, Inter, Helvetica, Arial, sans-serif" font-size="15" fill="#64748B">cyberhuntlab.com.br</text>
+  <rect x="0" y="332" width="1200" height="8" fill="url(#ac)"/>
+</svg>

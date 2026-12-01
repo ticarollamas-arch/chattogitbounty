@@ -1,0 +1,9 @@
+categoria,pedido_de_exemplo,o_que_o_agente_entrega
+Ferramenta,"crie um scanner passivo de subdomínios com crt.sh e wayback","pacote Python + testes + README com banner + zip"
+Bug bounty,"analise os endpoints de api.example.com e procure IDOR","plano de teste em escopo, requisições limitadas, hipóteses e evidências"
+Relatório,"escreva o relatório do IDOR no /orders/{id} para HackerOne","relatório com CVSS, CWE, passos, PoC mínima e remediação"
+Prompt,"/prompt dashboard de achados com filtros por severidade","prompt completo com requisitos e critérios de aceite"
+GitHub,"adicione o projeto novo na tabela de soluções do meu README","commit no ticarollamas-arch/ticarollamas-arch preservando o estilo"
+Publicação,"publique a pasta ./recon-tool como repositório e release v1.0","repo criado, arquivos enviados, release com o zip anexado"
+Site,"crie um site landing page do CyberHuntLab e rode localmente","projeto web completo, servidor em background, link local"
+Banner,"gere um banner para o projeto go-traversal-detector","SVG + PNG no mesmo layout do banner do perfil"

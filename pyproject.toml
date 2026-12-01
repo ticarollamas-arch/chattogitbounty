@@ -1,0 +1,26 @@
+[build-system]
+requires = ["setuptools>=68", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "chattogitbounty"
+version = "1.0.0"
+description = "Agente autônomo de terminal para bug bounty, criação de ferramentas e GitHub, rodando na API do Groq."
+readme = "README.md"
+requires-python = ">=3.10"
+license = { text = "MIT" }
+authors = [{ name = "Ana Caroline Lamas" }]
+keywords = ["bug-bounty", "agent", "groq", "llm", "red-team", "appsec", "cli", "github"]
+dependencies = ["rich>=13.7", "requests>=2.31", "prompt_toolkit>=3.0"]
+
+[project.optional-dependencies]
+png = ["cairosvg>=2.7"]
+dev = ["pytest>=8"]
+
+[project.scripts]
+chattogitbounty = "chattogitbounty.cli:main"
+chattogitbouty = "chattogitbounty.cli:main"
+ctgb = "chattogitbounty.cli:main"
+
+[tool.setuptools.packages.find]
+include = ["chattogitbounty*"]

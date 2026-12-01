@@ -1,0 +1,7 @@
+{
+  "program": "Programa de exemplo (substitua pelo seu)",
+  "in_scope": ["*.example.com", "api.example.org"],
+  "out_of_scope": ["admin.example.com", "status.example.com"],
+  "rate_limit_per_sec": 2,
+  "notes": "Sem DoS, sem engenharia social, usar apenas contas de teste próprias."
+}
