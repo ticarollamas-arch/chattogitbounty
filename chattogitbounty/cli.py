@@ -31,6 +31,8 @@ ferramenta certa do Kali e executa dentro do modo e do escopo.
 | `/agent <área>` | ativa uma especialização (ex.: `/agent bugbounty`, `/agent forensics`) |
 | `/tools [categoria]` | ferramentas do catálogo e quais estão instaladas |
 | `/providers` · `/provider <nome>` | lista provedores de IA · escolhe o ativo |
+| `/keys` · `/addkey` · `/removekey <id>` | múltiplas chaves (failover) · cadastrar · remover |
+| `/priority <ids>` · `/autofailover on/off` · `/health` | ordem de preferência · alternância automática · testar provedores |
 | `/models` · `/model <nome>` | modelos do provedor ativo · troca o modelo |
 | `/key` · `/github-token` | chave do provedor ativo · token do GitHub |
 | `/wireless` | diagnóstico wireless (redes próprias) |
@@ -38,6 +40,8 @@ ferramenta certa do Kali e executa dentro do modo e do escopo.
 | `/forensics <arquivo>` · `/malware <arquivo>` | info forense · triagem estática |
 | `/scope` · `/scope add <host>` · `/scope out <host>` · `/scope program <nome>` | escopo autorizado |
 | `/report` | lista os casos/relatórios gerados |
+| `/diagnose` | diagnóstico determinístico do sistema (CPU/RAM/disco) |
+| `/tasks` · `/history` | tarefas salvas (checkpoints) · histórico de auditoria |
 | `/status` | consumo de recursos e tokens |
 | `/stop` | interrompe a tarefa atual (igual a Ctrl+C) |
 | `/cd <pasta>` · `/compact` · `/clear` | pasta · compacta contexto · nova conversa |
@@ -94,6 +98,7 @@ def first_run(cfg: Config, console: Console, force: bool = False) -> None:
         gh = getpass.getpass("  GITHUB_TOKEN › ").strip()
         if gh:
             cfg.github_token = gh
+    cfg._sync_accounts()
     cfg.save()
     console.print(Text("  ✓ configuração salva.\n", style="green"))
 
@@ -133,8 +138,9 @@ def make_prompt_session():
         from prompt_toolkit.history import FileHistory
         APP_DIR.mkdir(parents=True, exist_ok=True)
         words = ["/help", "/plan", "/ask", "/auto", "/soc", "/lab", "/agent", "/tools", "/providers",
-                 "/provider", "/models", "/model", "/key", "/github-token", "/wireless", "/soc",
-                 "/forensics", "/malware", "/scope", "/report", "/status", "/stop", "/cd", "/compact",
+                 "/provider", "/models", "/model", "/key", "/keys", "/addkey", "/removekey",
+                 "/priority", "/autofailover", "/health", "/github-token", "/wireless", "/soc",
+                 "/forensics", "/malware", "/scope", "/report", "/diagnose", "/tasks", "/history", "/status", "/stop", "/cd", "/compact",
                  "/clear", "/sessions", "/resume", "/usage", "/config", "/banner", "/exit"]
         words += [f"/agent {k}" for k in agents.names()]
         return PromptSession(history=FileHistory(str(APP_DIR / "history.txt")),
@@ -187,6 +193,35 @@ def handle_command(line: str, agent: Agent, console: Console) -> bool:
             console.print(Text(f"✓ provedor ativo: {PROVIDER_META[arg]['label']}", style="green"))
         else:
             console.print(Text("uso: /provider <" + "|".join(PROVIDER_META) + ">", style=DIM))
+    elif cmd == "/keys":
+        _show_keys(cfg, agent, console)
+    elif cmd == "/addkey":
+        _add_key(cfg, agent, console, arg)
+    elif cmd == "/removekey":
+        if cfg.remove_key(arg.strip()):
+            cfg.save(); agent.refresh_clients()
+            console.print(Text(f"✓ conta {arg.strip()} removida.", style="green"))
+        else:
+            console.print(Text("conta não encontrada. Use /keys para ver os ids.", style="yellow"))
+    elif cmd == "/priority":
+        if not arg:
+            console.print(Text("uso: /priority groq#1 gemini#1 …  (ordem de preferência)", style=DIM))
+        else:
+            cfg.set_priority(arg.replace(",", " ").split()); cfg.save(); agent.refresh_clients()
+            console.print(Text("✓ prioridade: " + " › ".join(cfg.key_priority), style="green"))
+    elif cmd == "/autofailover":
+        v = arg.strip().lower()
+        if v in ("on", "ligar", "sim"):
+            cfg.autofailover = True
+        elif v in ("off", "desligar", "nao", "não"):
+            cfg.autofailover = False
+        else:
+            console.print(Text(f"autofailover está {'ON' if cfg.autofailover else 'OFF'}. "
+                               "Use /autofailover on|off.", style=PURPLE_L)); return True
+        cfg.save(); agent.refresh_clients()
+        console.print(Text(f"✓ autofailover {'ligado' if cfg.autofailover else 'desligado'}.", style="green"))
+    elif cmd == "/health":
+        _health(agent, console)
     elif cmd == "/models":
         _list_models(agent, console)
     elif cmd == "/model":
@@ -218,6 +253,15 @@ def handle_command(line: str, agent: Agent, console: Console) -> bool:
         scope_cmd(arg, agent, console)
     elif cmd == "/report":
         _list_cases(console)
+    elif cmd == "/diagnose":
+        from . import sysdiag
+        with console.status(Text("coletando dados do sistema…", style=DIM)):
+            out = sysdiag.report()
+        console.print(Markdown(out))
+    elif cmd == "/tasks":
+        _list_tasks(console)
+    elif cmd == "/history":
+        _show_history(console)
     elif cmd == "/status":
         _status(agent, console)
     elif cmd == "/stop":
@@ -322,9 +366,101 @@ def _set_key(cfg: Config, console: Console, agent: Agent) -> None:
         return
     cfg.providers.setdefault(name, {})["api_key"] = key
     cfg.providers[name]["enabled"] = True
+    cfg._sync_accounts()
     cfg.save()
     agent.refresh_clients()
     console.print(Text("✓ chave salva.", style="green"))
+
+
+def _list_tasks(console: Console) -> None:
+    from . import checkpoints
+    rows = checkpoints.listing()
+    if not rows:
+        console.print(Text("nenhuma tarefa registrada ainda.", style=DIM)); return
+    t = Table(title="Tarefas (checkpoints)", border_style=PURPLE)
+    t.add_column("Quando"); t.add_column("Estado"); t.add_column("Ferr."); t.add_column("Objetivo")
+    for r in rows:
+        est = r.get("estado", "?")
+        cor = {"concluída": "green", "falha": "red", "interrompida": "yellow"}.get(est, DIM)
+        t.add_row(r.get("id", ""), Text(est, style=cor), str(len(r.get("ferramentas", []))),
+                  (r.get("objetivo", "") or "")[:60])
+    console.print(t)
+    console.print(Text("retome a conversa de uma tarefa com /resume (ela recarrega o contexto).", style=DIM))
+
+
+def _show_history(console: Console) -> None:
+    from . import audit
+    rows = audit.tail(30)
+    if not rows:
+        console.print(Text("sem histórico de auditoria ainda.", style=DIM)); return
+    for e in rows:
+        extra = e.get("cmd") or e.get("tool") or e.get("aspect") or ""
+        console.print(Text(f"  {e.get('ts', '')}  {e.get('action', '')}  {str(extra)[:70]}", style=DIM))
+
+
+PAID = {"openai", "anthropic", "openrouter"}   # provedores tipicamente pagos → confirmar antes
+
+
+def _show_keys(cfg: Config, agent: Config, console: Console) -> None:
+    accs = cfg.api_keys
+    if not accs:
+        console.print(Text("nenhuma chave cadastrada. Use /addkey.", style=DIM)); return
+    t = Table(title="Chaves cadastradas (failover)", border_style=PURPLE)
+    t.add_column("id"); t.add_column("Provedor"); t.add_column("Modelo"); t.add_column("Chave"); t.add_column("Estado")
+    down = getattr(agent.router, "down", {}) if agent.router else {}
+    for a in accs:
+        est = "desativada" if a["id"] in down else ("ativa" if a.get("enabled", True) else "off")
+        t.add_row(a["id"], a["provider"], a.get("model", ""), mask(a.get("key", "")), est)
+    console.print(t)
+    console.print(Text(f"autofailover: {'ON' if cfg.autofailover else 'OFF'} · "
+                       f"prioridade: {' › '.join(cfg.key_priority) or '(ordem de cadastro)'}", style=DIM))
+
+
+def _add_key(cfg: Config, agent, console: Console, arg: str) -> None:
+    prov = arg.strip().lower() or ""
+    if prov not in PROVIDER_META:
+        console.print(Text("provedores: " + ", ".join(PROVIDER_META), style=DIM))
+        prov = input("  provedor › ").strip().lower()
+    if prov not in PROVIDER_META:
+        console.print(Text("provedor inválido.", style="yellow")); return
+    # alerta de segurança: 2ª chave do mesmo provedor não é para burlar cota/termos
+    if any(a["provider"] == prov for a in cfg.api_keys):
+        console.print(Text("⚠ você já tem uma chave desse provedor. Cadastre outra apenas se for "
+                           "uma conta legítima e distinta — não para contornar cota/limites compartilhados "
+                           "ou os termos do provedor.", style="yellow"))
+    if prov in PAID:
+        console.print(Text(f"⚠ {PROVIDER_META[prov]['label']} costuma ser pago. Confirme que você "
+                           "autoriza o uso pago antes de continuar.", style="yellow"))
+        if input("  autorizar uso pago? [s/n] › ").strip().lower() not in ("s", "sim", "y", "yes"):
+            console.print(Text("cancelado.", style=DIM)); return
+    key = getpass.getpass(f"  chave de {PROVIDER_META[prov]['label']} ({PROVIDER_META[prov]['env']}) › ").strip()
+    if not key:
+        return
+    try:
+        models = Provider(prov, key).list_models()
+        console.print(Text(f"  ✓ chave válida · {len(models)} modelos", style="green"))
+    except AuthError:
+        console.print(Text("  ✕ chave inválida — não cadastrei.", style="red")); return
+    except Exception as e:  # noqa: BLE001
+        console.print(Text(f"  ! não validei agora ({e}); cadastrando mesmo assim.", style="yellow"))
+    acc = cfg.add_key(prov, key)
+    cfg.save(); agent.refresh_clients()
+    console.print(Text(f"✓ conta {acc['id']} cadastrada ({PROVIDER_META[prov]['label']}).", style="green"))
+
+
+def _health(agent, console: Console) -> None:
+    if not agent.router:
+        console.print(Text("nenhum provedor configurado.", style="yellow")); return
+    with console.status(Text("verificando provedores…", style=DIM)):
+        rows = agent.router.health()
+    t = Table(title="Saúde dos provedores", border_style=PURPLE)
+    t.add_column("Conta"); t.add_column("Estado"); t.add_column("Detalhe")
+    for r in rows:
+        if r.get("ok"):
+            t.add_row(r["conta"], Text("● ok", style="green"), f"{r.get('modelos', 0)} modelos")
+        else:
+            t.add_row(r["conta"], Text("○ falha", style="red"), r.get("motivo", ""))
+    console.print(t)
 
 
 def _list_cases(console: Console) -> None:

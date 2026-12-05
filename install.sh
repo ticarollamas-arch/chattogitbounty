@@ -10,11 +10,16 @@ ok(){ echo -e "${VERDE}✓${FIM} $*"; }
 avisar(){ echo -e "${AMAR}!${FIM} $*"; }
 
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-VENV="${CTGB_VENV:-$HOME/.chattogitbounty/venv}"
+APP="${CTGB_HOME:-$HOME/.chattogitbounty}"
+VENV="${CTGB_VENV:-$APP/venv}"
 BIN_DIR="${CTGB_BIN:-$HOME/.local/bin}"
+STAMP="$(date +%Y%m%d-%H%M%S)"
 
-echo -e "${AZUL}ChatToGitBounty 2.0 — Kali Security Agent${FIM}"
+echo -e "${AZUL}ChatToGitBounty 2.1 — Kali Security Agent${FIM}"
 msg "instalando a partir de: $HERE"
+
+# detecta Kali (só informativo)
+if grep -qi kali /etc/os-release 2>/dev/null; then ok "Kali Linux detectado"; fi
 
 # 1) Python 3.10+
 if ! command -v python3 >/dev/null 2>&1; then
@@ -22,6 +27,26 @@ if ! command -v python3 >/dev/null 2>&1; then
 fi
 PYV="$(python3 -c 'import sys;print("%d.%d"%sys.version_info[:2])')"
 msg "python $PYV"
+
+# 0) PRESERVAR configurações/chaves e preparar ROLLBACK ---------------------
+mkdir -p "$APP"
+if [ -f "$APP/config.json" ]; then
+  cp -p "$APP/config.json" "$APP/config.json.bak-$STAMP"
+  ok "backup das suas chaves/config: $APP/config.json.bak-$STAMP (o instalador NÃO toca nelas)"
+fi
+ROLLBACK_VENV=""
+if [ -d "$VENV" ]; then
+  ROLLBACK_VENV="$VENV.bak-$STAMP"
+  mv "$VENV" "$ROLLBACK_VENV"
+  msg "venv anterior guardado para rollback: $ROLLBACK_VENV"
+fi
+rollback(){
+  avisar "falha na instalação — revertendo."
+  rm -rf "$VENV"
+  [ -n "$ROLLBACK_VENV" ] && [ -d "$ROLLBACK_VENV" ] && mv "$ROLLBACK_VENV" "$VENV" && ok "venv anterior restaurado."
+  exit 1
+}
+trap rollback ERR
 
 # 2) módulo venv disponível?
 if ! python3 -c 'import venv' >/dev/null 2>&1; then
@@ -52,6 +77,10 @@ case ":$PATH:" in
   *":$BIN_DIR:"*) : ;;
   *) avisar "adicione ao seu ~/.bashrc:  export PATH=\"$BIN_DIR:\$PATH\"" ;;
 esac
+
+# sucesso: limpa o backup do venv e desarma o rollback
+trap - ERR
+[ -n "$ROLLBACK_VENV" ] && [ -d "$ROLLBACK_VENV" ] && rm -rf "$ROLLBACK_VENV"
 
 echo
 ok "pronto! rode:  ctgb"

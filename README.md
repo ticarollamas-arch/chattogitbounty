@@ -1,6 +1,6 @@
-<p align="center"><img src="assets/banner.svg" alt="ChatToGitBounty 2.0 — Kali Security Agent" width="100%"></p>
+<p align="center"><img src="assets/banner.svg" alt="ChatToGitBounty 2.1 — Kali Security Agent" width="100%"></p>
 
-<h1 align="center">ChatToGitBounty 2.0 — Kali Security Agent</h1>
+<h1 align="center">ChatToGitBounty 2.1 — Kali Security Agent</h1>
 
 <p align="center">
   <b>Transforme o seu Kali Linux numa estação de cibersegurança controlada por linguagem natural.</b><br>
@@ -12,6 +12,7 @@
   <img src="https://img.shields.io/badge/IA-Groq_·_Gemini_·_OpenAI_·_Anthropic_·_DeepSeek_·_OpenRouter-8B5CF6" alt="Multi-provedor">
   <img src="https://img.shields.io/badge/RAM-4_GB-22D3EE" alt="Leve">
   <img src="https://img.shields.io/badge/escopo-primeiro-EF4444" alt="Escopo primeiro">
+  <img src="https://img.shields.io/badge/versão-2.1-8B5CF6" alt="Versão 2.1">
   <img src="https://img.shields.io/badge/licença-MIT-22D3EE" alt="MIT">
 </p>
 
@@ -20,6 +21,18 @@
 Você fala em português; ela descobre a ferramenta certa do Kali, valida o escopo e o modo,
 executa, interpreta a saída real e entrega evidência e relatório. Nada de modelo local:
 a inteligência roda por API (seis provedores à escolha), então **cabe num notebook de 4 GB**.
+
+<p align="center"><img src="assets/terminal.png" alt="Sessão de exemplo no terminal" width="92%"><br><sub>Exemplo ilustrativo de uma sessão.</sub></p>
+
+## 🆕 Novidades da 2.1 (estabilidade)
+
+- **Permissão corrigida:** aquele `negado: im` quando você digitava "sim" acabou — a leitura descarta sobras de stdin, aceita a resposta inteira e **nunca** autoriza ação perigosa por Enter vazio.
+- **API resiliente:** separa **limite temporário (429)** de **cota esgotada** (abre circuit breaker e cai para outro provedor), respeita `Retry-After` e nunca entra em loop.
+- **Múltiplas chaves com failover:** cadastre 3+ chaves (`/addkey`); em erro, tenta outro modelo do mesmo provedor e depois outra conta, **continuando a tarefa de onde parou**. Gerencie com `/keys`, `/priority`, `/autofailover on/off`, `/health`.
+- **Tokens sob controle:** orçamento por modelo, corte de saídas gigantes e **sem compactação repetida** quando não adianta.
+- **Diagnóstico sem alucinação:** `/diagnose` lê CPU/RAM/disco de `/proc` em Python — números coerentes (`usada + disponível == total`).
+- **Checkpoints:** `/tasks`, `/history`, `/diagnose`; o progresso é salvo a cada passo.
+- **Instalador seguro:** backup das chaves e **rollback** automático. Detalhes no [CHANGELOG](CHANGELOG.md).
 
 ## ✨ O que mudou na 2.0
 
@@ -76,11 +89,14 @@ Exemplos em português:
 | `/agent <área>` | ativa uma especialização (ver [docs/AGENTS.md](docs/AGENTS.md)) |
 | `/tools [categoria]` | ferramentas do catálogo e quais estão instaladas |
 | `/providers` · `/provider <nome>` · `/models` · `/model <nome>` | IA |
-| `/key` · `/github-token` | chaves |
+| `/keys` · `/addkey` · `/removekey <id>` | múltiplas chaves (failover) |
+| `/priority <ids>` · `/autofailover on/off` · `/health` | ordem · alternância automática · testar provedores |
+| `/key` · `/github-token` | chave do provedor ativo · token do GitHub |
 | `/wireless` · `/soc` | diagnóstico wireless · panorama defensivo |
 | `/forensics <arq>` · `/malware <arq>` | info forense · triagem estática |
 | `/scope …` | escopo autorizado |
-| `/report` · `/status` · `/stop` | relatórios · recursos · interromper |
+| `/report` · `/diagnose` | relatórios · diagnóstico determinístico do sistema |
+| `/tasks` · `/history` · `/status` · `/stop` | tarefas (checkpoints) · auditoria · recursos · interromper |
 | `/cd` `/compact` `/clear` `/sessions` `/resume` `/usage` `/config` `/banner` `/exit` | utilidades |
 
 `!comando` roda no shell · termine a linha com `\` para várias linhas · `Ctrl+C` interrompe.

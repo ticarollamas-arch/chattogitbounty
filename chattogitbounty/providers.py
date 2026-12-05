@@ -68,6 +68,17 @@ PROVIDER_META: dict[str, dict] = {
 }
 PROVIDER_ORDER_DEFAULT = ["groq", "gemini", "openai", "anthropic", "deepseek", "openrouter"]
 
+# modelos alternativos reais por provedor, para fallback DENTRO do provedor quando um
+# modelo some/é descontinuado (tentados na ordem, antes de trocar de provedor)
+PROVIDER_FALLBACK_MODELS = {
+    "groq": ["llama-3.3-70b-versatile", "llama-3.1-8b-instant", "openai/gpt-oss-20b"],
+    "gemini": ["gemini-2.0-flash", "gemini-1.5-flash", "gemini-1.5-pro"],
+    "openai": ["gpt-4o-mini", "gpt-4o"],
+    "anthropic": ["claude-3-5-haiku-latest", "claude-3-5-sonnet-latest"],
+    "deepseek": ["deepseek-chat"],
+    "openrouter": ["meta-llama/llama-3.3-70b-instruct", "google/gemini-2.0-flash-001"],
+}
+
 
 # ---------------------------------------------------------------------------
 class LLMError(RuntimeError):
@@ -88,8 +99,23 @@ class ContextTooLarge(LLMError):
     pass
 
 
+class QuotaExceeded(LLMError):
+    """Cota/créditos esgotados (não adianta repetir nesta sessão)."""
+    pass
+
+
+class ModelUnavailable(LLMError):
+    """O modelo pedido não existe/foi descontinuado — tente outro modelo do mesmo provedor."""
+    pass
+
+
 class AllProvidersFailed(LLMError):
     pass
+
+
+# sinais, no corpo de um 429, de que é cota/créditos (permanente) e não limite por minuto
+_QUOTA_SIGNS = ("insufficient_quota", "insufficient credits", "quota", "daily limit",
+                "billing", "exceeded your current", "out of credits", "no credits")
 
 
 @dataclass
@@ -184,16 +210,19 @@ class Provider:
     """Um provedor configurado e pronto para uso."""
 
     def __init__(self, name: str, api_key: str, model: str = "", base_url: str = "",
-                 timeout: float = 120.0, max_retries: int = 4):
+                 timeout: float = 120.0, max_retries: int = 4, account_id: str = ""):
         if name not in PROVIDER_META:
             raise LLMError(f"provedor desconhecido: {name}")
         meta = PROVIDER_META[name]
         self.name = name
+        self.account_id = account_id or name
         self.kind = meta["kind"]
         self.label = meta["label"]
         self.api_key = api_key
         self.base_url = (base_url or meta["base_url"]).rstrip("/")
         self.model = model or meta["default_model"]
+        # modelos alternativos do MESMO provedor (fallback de modelo antes de trocar de provedor)
+        self.alt_models = [m for m in PROVIDER_FALLBACK_MODELS.get(name, []) if m != self.model]
         self.timeout = timeout
         self.max_retries = max_retries
         self.session = requests.Session()
@@ -228,9 +257,22 @@ class Provider:
                     raise ToolUseFailed(err.get("message", "tool_use_failed"), err.get("failed_generation", ""))
                 if "context" in low and ("length" in low or "large" in low or "token" in low):
                     raise ContextTooLarge(err.get("message", body))
+                if (err.get("code") in ("model_not_found", "model_decommissioned")
+                        or any(k in low for k in ("model_not_found", "does not exist", "decommission",
+                                                  "no longer supported", "not a valid model",
+                                                  "model not found", "unknown model"))):
+                    raise ModelUnavailable(f"{self.label}: modelo '{self.model}' indisponível — "
+                                           + err.get("message", "")[:120])
                 raise LLMError(f"{self.label} 400: {err.get('message', body)}")
+            if r.status_code == 404 and "model" in body.lower():
+                raise ModelUnavailable(f"{self.label}: modelo '{self.model}' não encontrado (404).")
             if r.status_code in (413,):
                 raise ContextTooLarge(_parse_error(body).get("message", body))
+            if r.status_code == 402:
+                raise QuotaExceeded(f"{self.label}: cota/créditos esgotados (402).")
+            if r.status_code == 429 and any(s in body.lower() for s in _QUOTA_SIGNS):
+                raise QuotaExceeded(f"{self.label}: cota/créditos esgotados — "
+                                    f"{_parse_error(body).get('message', '')[:160]}")
             if r.status_code in (429, 500, 502, 503, 504):
                 last = f"{r.status_code}: {_parse_error(body).get('message', body)[:160]}"
                 if attempt == self.max_retries:
@@ -261,9 +303,7 @@ class Provider:
             return sorted(m.get("id", "") for m in r.json().get("data", []) if m.get("id"))
         return []
 
-    # ---------------------------------------------------- streaming unificado
-    def stream_chat(self, messages, tools=None, temperature=0.3, max_tokens=4096,
-                    on_wait=None) -> Iterator[StreamEvent]:
+    def _dispatch(self, messages, tools, temperature, max_tokens, on_wait):
         if self.kind == "openai":
             yield from self._stream_openai(messages, tools, temperature, max_tokens, on_wait)
         elif self.kind == "gemini":
@@ -272,6 +312,26 @@ class Provider:
             yield from self._stream_anthropic(messages, tools, temperature, max_tokens, on_wait)
         else:
             raise LLMError(f"tipo de provedor sem suporte: {self.kind}")
+
+    # ---------------------------------------------------- streaming unificado
+    def stream_chat(self, messages, tools=None, temperature=0.3, max_tokens=4096,
+                    on_wait=None) -> Iterator[StreamEvent]:
+        """Tenta o modelo atual; se ele estiver indisponível, cai para outro modelo do
+        MESMO provedor antes de deixar o Router trocar de provedor. ModelUnavailable é
+        levantado antes de qualquer evento, então a troca é segura (nada foi emitido)."""
+        modelos = [self.model] + self.alt_models
+        last = None
+        for mdl in modelos:
+            self.model = mdl
+            try:
+                yield from self._dispatch(messages, tools, temperature, max_tokens, on_wait)
+                return
+            except ModelUnavailable as e:
+                last = e
+                if on_wait and mdl != modelos[-1]:
+                    on_wait(0, f"{self.label}: modelo indisponível, tentando outro modelo")
+                continue
+        raise last or ModelUnavailable(f"{self.label}: nenhum modelo disponível")
 
     def complete(self, messages, temperature=0.2, max_tokens=4096) -> str:
         return "".join(ev.text for ev in self.stream_chat(messages, None, temperature, max_tokens)
@@ -449,36 +509,88 @@ def _parse_error(body: str) -> dict:
 class Router:
     """Escolhe o provedor ativo e cai para o próximo da lista quando um falha."""
 
-    def __init__(self, providers: list[Provider]):
+    def __init__(self, providers: list[Provider], autofailover: bool = True):
         if not providers:
-            raise LLMError("nenhum provedor configurado. Use /providers para adicionar uma chave.")
-        self.providers = providers
+            raise LLMError("nenhum provedor configurado. Use /addkey para cadastrar uma chave.")
+        self.providers = providers            # uma entrada por CONTA (chave), na ordem de prioridade
+        self.primary = providers[0]           # provedor principal (1º da prioridade)
         self.active = providers[0]
+        self.autofailover = autofailover
+        self.down: dict[str, str] = {}        # circuit ABERTO (sessão): chave/cota inválida — por conta
+        self.cooldown: dict[str, float] = {}  # pausa curta após falha transitória — por conta
 
-    def set_active(self, name: str) -> bool:
+    def set_active(self, account_id: str) -> bool:
         for p in self.providers:
-            if p.name == name:
+            if p.account_id == account_id or p.name == account_id:
                 self.active = p
                 return True
         return False
 
+    def status(self) -> list[dict]:
+        now = time.time()
+        return [{"conta": p.account_id, "provider": p.name, "model": p.model,
+                 "principal": p is self.primary, "ativo": p is self.active,
+                 "estado": ("desativado: " + self.down[p.account_id]) if p.account_id in self.down
+                 else ("em pausa" if self.cooldown.get(p.account_id, 0) > now else "ok")}
+                for p in self.providers]
+
+    def health(self) -> list[dict]:
+        """Revalida cada conta (lista modelos). Reativa quem voltou; marca quem caiu."""
+        out = []
+        for p in self.providers:
+            try:
+                n = len(p.list_models())
+                self.down.pop(p.account_id, None)
+                self.cooldown.pop(p.account_id, None)
+                out.append({"conta": p.account_id, "ok": True, "modelos": n})
+            except AuthError as e:
+                self.down[p.account_id] = str(e)
+                out.append({"conta": p.account_id, "ok": False, "motivo": "chave inválida"})
+            except LLMError as e:
+                out.append({"conta": p.account_id, "ok": False, "motivo": str(e)[:60]})
+        return out
+
+    def _chain(self):
+        # autofailover desligado: usa só a conta ativa
+        if not self.autofailover:
+            return [self.active] if self.active.account_id not in self.down else []
+        now = time.time()
+        usable = [p for p in self.providers if p.account_id not in self.down]
+        if not usable:
+            return []
+        ready = [p for p in usable if self.cooldown.get(p.account_id, 0) <= now]
+        pool = ready or usable  # se todas em pausa, tenta assim mesmo
+        # ordem: conta ativa, depois a principal (retorno ao principal quando sã), depois o resto
+        pool.sort(key=lambda p: (p is not self.active, p is not self.primary))
+        return pool
+
     def stream_chat(self, messages, tools=None, temperature=0.3, max_tokens=4096, on_wait=None):
-        """Tenta o provedor ativo; em erro de servidor/rede, cai para os próximos.
-        Erros do próprio modelo (tool_use_failed, contexto) sobem para o agente."""
-        chain = [self.active] + [p for p in self.providers if p is not self.active]
+        """Tenta a conta ativa; em erro de servidor/rede/modelo, cai para as próximas contas
+        (mesmo provedor com outra chave, ou outro provedor). Chave inválida/cota esgotada abre
+        o circuito daquela conta na sessão. tool_use_failed e contexto sobem para o agente.
+        O contexto (mensagens/resultados) é o mesmo objeto, então a tarefa continua de onde parou."""
+        chain = self._chain()
+        if not chain:
+            raise AllProvidersFailed("todas as contas estão indisponíveis nesta sessão — "
+                                     + " | ".join(f"{k}: {v}" for k, v in self.down.items()))
         errs = []
         for i, prov in enumerate(chain):
             try:
                 yield from prov.stream_chat(messages, tools, temperature, max_tokens, on_wait)
+                self.cooldown.pop(prov.account_id, None)
                 return
             except (ToolUseFailed, ContextTooLarge):
                 raise
-            except AuthError as e:
-                errs.append(str(e))
+            except (AuthError, QuotaExceeded) as e:
+                self.down[prov.account_id] = str(e)   # circuit breaker por conta
+                errs.append(f"{prov.account_id}: {e}")
+                if on_wait and i + 1 < len(chain):
+                    on_wait(0, f"{prov.label} indisponível; trocando de conta (contexto preservado)")
                 continue
             except LLMError as e:
-                errs.append(str(e))
+                self.cooldown[prov.account_id] = time.time() + 120
+                errs.append(f"{prov.account_id}: {e}")
                 if on_wait and i + 1 < len(chain):
                     on_wait(0, f"{prov.label} falhou; tentando {chain[i+1].label}")
                 continue
-        raise AllProvidersFailed("todos os provedores falharam — " + " | ".join(errs[-4:]))
+        raise AllProvidersFailed("todas as contas falharam — " + " | ".join(errs[-4:]))

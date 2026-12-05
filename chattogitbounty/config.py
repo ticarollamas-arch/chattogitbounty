@@ -35,6 +35,10 @@ class Config:
     providers: dict = field(default_factory=dict)   # nome -> {api_key, model, base_url, enabled}
     provider_order: list = field(default_factory=lambda: list(PROVIDER_ORDER_DEFAULT))
     active_provider: str = DEFAULT_PROVIDER
+    # registro de MÚLTIPLAS chaves (contas) p/ failover — [{id, provider, key, model, enabled}]
+    api_keys: list = field(default_factory=list)
+    key_priority: list = field(default_factory=list)   # ordem de preferência por id de conta
+    autofailover: bool = True
     github_token: str = ""
     mode: str = "ask"
     especializacao: str = ""          # persona ativa (ver agents.py); "" = geral
@@ -75,7 +79,58 @@ class Config:
         for name in PROVIDER_ORDER_DEFAULT:
             if name not in cfg.provider_order:
                 cfg.provider_order.append(name)
+        cfg._sync_accounts()
         return cfg
+
+    # ----------------------------------------------- múltiplas chaves (contas)
+    def _sync_accounts(self) -> None:
+        """Garante uma conta no registro para cada chave em `providers` (migração do
+        formato de chave única e das variáveis de ambiente)."""
+        have = {(a.get("provider"), a.get("key")) for a in self.api_keys}
+        for name in PROVIDER_ORDER_DEFAULT:
+            p = self.providers.get(name) or {}
+            key = p.get("api_key")
+            if key and (name, key) not in have:
+                self.api_keys.append({"id": self._new_id(name), "provider": name, "key": key,
+                                      "model": p.get("model") or PROVIDER_META[name]["default_model"],
+                                      "enabled": True})
+                have.add((name, key))
+
+    def _new_id(self, provider: str) -> str:
+        n = sum(1 for a in self.api_keys if a.get("provider") == provider) + 1
+        return f"{provider}#{n}"
+
+    def accounts(self) -> list[dict]:
+        """Contas habilitadas e com chave, na ordem de prioridade (ativa/principal primeiro)."""
+        enabled = [a for a in self.api_keys if a.get("key") and a.get("enabled", True)]
+        order = {aid: i for i, aid in enumerate(self.key_priority)}
+        enabled.sort(key=lambda a: order.get(a["id"], 999))
+        # a conta do provedor ativo vai para a frente
+        enabled.sort(key=lambda a: a.get("provider") != self.active_provider)
+        return enabled
+
+    def add_key(self, provider: str, key: str, model: str = "") -> dict:
+        if provider not in PROVIDER_META:
+            raise ValueError(f"provedor desconhecido: {provider}")
+        acc = {"id": self._new_id(provider), "provider": provider, "key": key,
+               "model": model or self.provider_model(provider), "enabled": True}
+        self.api_keys.append(acc)
+        if acc["id"] not in self.key_priority:
+            self.key_priority.append(acc["id"])
+        return acc
+
+    def remove_key(self, account_id: str) -> bool:
+        before = len(self.api_keys)
+        self.api_keys = [a for a in self.api_keys if a.get("id") != account_id]
+        self.key_priority = [i for i in self.key_priority if i != account_id]
+        return len(self.api_keys) < before
+
+    def set_priority(self, ids: list) -> None:
+        valid = {a["id"] for a in self.api_keys}
+        self.key_priority = [i for i in ids if i in valid]
+        for a in self.api_keys:   # completa com o que faltou, na ordem atual
+            if a["id"] not in self.key_priority:
+                self.key_priority.append(a["id"])
 
     def _migrate_v1(self, data: dict) -> None:
         """Converte o config.json antigo (v1, só Groq) para o novo formato."""
@@ -130,14 +185,19 @@ class Config:
         return out
 
     def build_router(self):
-        """Monta o Router com os provedores configurados (import tardio para evitar ciclo)."""
+        """Monta o Router com TODAS as contas cadastradas (failover entre chaves/provedores)."""
         from .providers import Provider, Router
         provs = []
-        for name in self.configured_providers():
-            p = self.providers.get(name) or {}
-            provs.append(Provider(name, p.get("api_key", ""), p.get("model", ""),
-                                  p.get("base_url", "")))
-        return Router(provs)
+        for a in self.accounts():
+            base = (self.providers.get(a["provider"]) or {}).get("base_url", "")
+            provs.append(Provider(a["provider"], a.get("key", ""), a.get("model", ""),
+                                  base, account_id=a["id"]))
+        if not provs:   # nenhuma conta ainda: cai para o formato de provedor único
+            for name in self.configured_providers():
+                p = self.providers.get(name) or {}
+                provs.append(Provider(name, p.get("api_key", ""), p.get("model", ""),
+                                      p.get("base_url", ""), account_id=name))
+        return Router(provs, autofailover=self.autofailover)
 
     @property
     def active_model(self) -> str:

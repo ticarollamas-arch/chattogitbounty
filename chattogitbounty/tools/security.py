@@ -10,7 +10,7 @@ from __future__ import annotations
 import json
 
 from . import ToolContext, tool
-from .. import agents, catalog, discovery, forensics, report, runner, soc, wireless
+from .. import agents, catalog, discovery, forensics, report, runner, soc, sysdiag, wireless
 
 
 # --------------------------------------------------------------- descoberta
@@ -94,6 +94,19 @@ def soc_monitor(ctx: ToolContext, aspect: str) -> str:
     fn = {"connections": soc.connections, "processes": soc.processes, "logins": soc.logins,
           "integrity": soc.integrity, "overview": soc.overview}.get(aspect.lower())
     return fn() if fn else "aspecto inválido (use connections, processes, logins, integrity ou overview)."
+
+
+@tool("system_diagnose",
+      "Diagnóstico determinístico do sistema (CPU, RAM, disco, carga, uptime), lido de /proc em "
+      "Python — valores consistentes, sem alucinação. Prefira isto a rodar free/df/lscpu soltos "
+      "quando perguntarem sobre recursos da máquina.",
+      {"properties": {"raw": {"type": "boolean", "description": "incluir a saída bruta dos comandos"}}},
+      risk="read", summary=lambda a: "sistema")
+def system_diagnose(ctx: ToolContext, raw: bool = False) -> str:
+    out = sysdiag.report()
+    if raw:
+        out += "\n\n## Saída bruta (evidência)\n" + sysdiag.raw_commands()
+    return out
 
 
 @tool("soc_check_iocs", "Procura indicadores de comprometimento (IPs, domínios, hashes) no sistema agora.",
