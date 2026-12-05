@@ -28,6 +28,7 @@ a inteligência roda por API (seis provedores à escolha), então **cabe num not
 
 - **Permissão corrigida:** aquele `negado: im` quando você digitava "sim" acabou — a leitura descarta sobras de stdin, aceita a resposta inteira e **nunca** autoriza ação perigosa por Enter vazio.
 - **API resiliente:** separa **limite temporário (429)** de **cota esgotada** (abre circuit breaker e cai para outro provedor), respeita `Retry-After` e nunca entra em loop.
+- **Múltiplas chaves com failover:** cadastre 3+ chaves (`/addkey`); em erro, tenta outro modelo do mesmo provedor e depois outra conta, **continuando a tarefa de onde parou**. Gerencie com `/keys`, `/priority`, `/autofailover on/off`, `/health`.
 - **Tokens sob controle:** orçamento por modelo, corte de saídas gigantes e **sem compactação repetida** quando não adianta.
 - **Diagnóstico sem alucinação:** `/diagnose` lê CPU/RAM/disco de `/proc` em Python — números coerentes (`usada + disponível == total`).
 - **Checkpoints:** `/tasks`, `/history`, `/diagnose`; o progresso é salvo a cada passo.
@@ -88,7 +89,9 @@ Exemplos em português:
 | `/agent <área>` | ativa uma especialização (ver [docs/AGENTS.md](docs/AGENTS.md)) |
 | `/tools [categoria]` | ferramentas do catálogo e quais estão instaladas |
 | `/providers` · `/provider <nome>` · `/models` · `/model <nome>` | IA |
-| `/key` · `/github-token` | chaves |
+| `/keys` · `/addkey` · `/removekey <id>` | múltiplas chaves (failover) |
+| `/priority <ids>` · `/autofailover on/off` · `/health` | ordem · alternância automática · testar provedores |
+| `/key` · `/github-token` | chave do provedor ativo · token do GitHub |
 | `/wireless` · `/soc` | diagnóstico wireless · panorama defensivo |
 | `/forensics <arq>` · `/malware <arq>` | info forense · triagem estática |
 | `/scope …` | escopo autorizado |

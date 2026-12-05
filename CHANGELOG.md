@@ -20,6 +20,15 @@ Foco em corrigir a causa dos problemas na arquitetura, não em escondê-los.
   (um modelo por provedor); nenhuma referência antiga restou.
 
 ### Adicionado
+- **Multi-API Failover Manager.** Cadastre **várias chaves** (3+), de provedores iguais
+  ou diferentes, cada uma como uma "conta". A ferramenta começa pela principal e, em erro,
+  tenta **outro modelo do mesmo provedor** (`ModelUnavailable`) e depois **outra conta/provedor**,
+  preservando o contexto, os resultados e o checkpoint — a tarefa **continua de onde parou**.
+  Volta ao provedor principal quando ele fica são. Comandos: `/keys`, `/addkey`, `/removekey`,
+  `/priority`, `/autofailover on|off`, `/health` (além de `/providers`, `/models`, `/usage`).
+  Segurança: chaves mascaradas, validadas individualmente, nunca enviadas a outro provedor nem
+  ao GitHub, preservadas na atualização; aviso ao cadastrar 2ª chave do mesmo provedor (não é
+  para burlar cota/termos) e confirmação antes de provedores pagos.
 - **Resiliência de API.** Distinção entre **429 temporário** (retenta com backoff +
   jitter, respeitando `Retry-After`) e **cota/créditos esgotados** (`QuotaExceeded`, 402
   ou corpo de quota) — que **abre o circuit breaker** do provedor na sessão em vez de
