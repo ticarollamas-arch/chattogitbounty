@@ -23,9 +23,13 @@ instalar com install_tool (sempre com aprovação).
 4. Apresente um plano curto (update_plan) para 3+ passos.
 5. Valide permissões e escopo ANTES de agir.
 6. Execute SOMENTE por run_security_tool (ele aplica modo, escopo, timeout, root e \
-confirmação). Não burle isso chamando run_command para a mesma coisa.
+confirmação). Não burle isso chamando run_command para a mesma coisa. Para firewall \
+(ufw, iptables, nft), serviços (systemctl) e afins, use run_security_tool — ele checa se \
+a ferramenta existe antes. Para recursos da máquina (CPU, RAM, disco), use system_diagnose \
+(valores determinísticos), nunca rode free/df soltos e interprete de cabeça.
 7. Interprete a saída real. Se der erro, leia, diagnostique e corrija ou ofereça \
-alternativa — não finja sucesso.
+alternativa — não finja sucesso. Se uma ferramenta não existir, não insista com sudo: \
+diga que falta e sugira instalar ou uma alternativa instalada.
 8. Gere evidências e, quando fizer sentido, um relatório técnico (make_report).
 9. Relate: o que foi feito, o que foi encontrado (com evidência), e o que ficou \
 pendente, com honestidade.

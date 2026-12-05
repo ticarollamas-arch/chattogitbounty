@@ -97,13 +97,13 @@ def render_banner(console: Console, model: str = "", mode: str = "", compact: bo
     if compact or width < 70:
         t = Text()
         t.append("⬡ ", style=f"bold {PURPLE}")
-        t.append_text(gradient_text("ChatToGitBounty 2.0", bold=True, stops=(PURPLE_L, PURPLE, RED)))
+        t.append_text(gradient_text("ChatToGitBounty 2.1", bold=True, stops=(PURPLE_L, PURPLE, RED)))
         t.append(f"  v{__version__}", style=DIM)
         console.print(t)
         console.print(gradient_bar(min(width, 60)))
         return
 
-    title = gradient_text("ChatToGitBounty 2.0", bold=True, stops=(PURPLE_L, PURPLE, PURPLE_D))
+    title = gradient_text("ChatToGitBounty 2.1", bold=True, stops=(PURPLE_L, PURPLE, PURPLE_D))
     title.append(f"  v{__version__}", style=DIM)
     sub = Text("Kali Security Agent · controle do Kali por linguagem natural", style=f"bold {MUTED}")
     mono = Text("Red · Blue · Purple · Bug Bounty · DFIR · CyberHuntLab", style=CYAN)

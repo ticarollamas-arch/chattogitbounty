@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "chattogitbounty"
-version = "2.0.0"
+version = "2.1.0"
 description = "ChatToGitBounty 2.0 — Kali Security Agent: controla o Kali Linux por linguagem natural, multi-provedor de IA (Groq, Gemini, OpenAI, Anthropic, DeepSeek, OpenRouter), leve para 4 GB de RAM."
 readme = "README.md"
 requires-python = ">=3.10"

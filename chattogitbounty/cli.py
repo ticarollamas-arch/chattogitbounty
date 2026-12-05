@@ -38,6 +38,8 @@ ferramenta certa do Kali e executa dentro do modo e do escopo.
 | `/forensics <arquivo>` · `/malware <arquivo>` | info forense · triagem estática |
 | `/scope` · `/scope add <host>` · `/scope out <host>` · `/scope program <nome>` | escopo autorizado |
 | `/report` | lista os casos/relatórios gerados |
+| `/diagnose` | diagnóstico determinístico do sistema (CPU/RAM/disco) |
+| `/tasks` · `/history` | tarefas salvas (checkpoints) · histórico de auditoria |
 | `/status` | consumo de recursos e tokens |
 | `/stop` | interrompe a tarefa atual (igual a Ctrl+C) |
 | `/cd <pasta>` · `/compact` · `/clear` | pasta · compacta contexto · nova conversa |
@@ -134,7 +136,7 @@ def make_prompt_session():
         APP_DIR.mkdir(parents=True, exist_ok=True)
         words = ["/help", "/plan", "/ask", "/auto", "/soc", "/lab", "/agent", "/tools", "/providers",
                  "/provider", "/models", "/model", "/key", "/github-token", "/wireless", "/soc",
-                 "/forensics", "/malware", "/scope", "/report", "/status", "/stop", "/cd", "/compact",
+                 "/forensics", "/malware", "/scope", "/report", "/diagnose", "/tasks", "/history", "/status", "/stop", "/cd", "/compact",
                  "/clear", "/sessions", "/resume", "/usage", "/config", "/banner", "/exit"]
         words += [f"/agent {k}" for k in agents.names()]
         return PromptSession(history=FileHistory(str(APP_DIR / "history.txt")),
@@ -218,6 +220,15 @@ def handle_command(line: str, agent: Agent, console: Console) -> bool:
         scope_cmd(arg, agent, console)
     elif cmd == "/report":
         _list_cases(console)
+    elif cmd == "/diagnose":
+        from . import sysdiag
+        with console.status(Text("coletando dados do sistema…", style=DIM)):
+            out = sysdiag.report()
+        console.print(Markdown(out))
+    elif cmd == "/tasks":
+        _list_tasks(console)
+    elif cmd == "/history":
+        _show_history(console)
     elif cmd == "/status":
         _status(agent, console)
     elif cmd == "/stop":
@@ -325,6 +336,32 @@ def _set_key(cfg: Config, console: Console, agent: Agent) -> None:
     cfg.save()
     agent.refresh_clients()
     console.print(Text("✓ chave salva.", style="green"))
+
+
+def _list_tasks(console: Console) -> None:
+    from . import checkpoints
+    rows = checkpoints.listing()
+    if not rows:
+        console.print(Text("nenhuma tarefa registrada ainda.", style=DIM)); return
+    t = Table(title="Tarefas (checkpoints)", border_style=PURPLE)
+    t.add_column("Quando"); t.add_column("Estado"); t.add_column("Ferr."); t.add_column("Objetivo")
+    for r in rows:
+        est = r.get("estado", "?")
+        cor = {"concluída": "green", "falha": "red", "interrompida": "yellow"}.get(est, DIM)
+        t.add_row(r.get("id", ""), Text(est, style=cor), str(len(r.get("ferramentas", []))),
+                  (r.get("objetivo", "") or "")[:60])
+    console.print(t)
+    console.print(Text("retome a conversa de uma tarefa com /resume (ela recarrega o contexto).", style=DIM))
+
+
+def _show_history(console: Console) -> None:
+    from . import audit
+    rows = audit.tail(30)
+    if not rows:
+        console.print(Text("sem histórico de auditoria ainda.", style=DIM)); return
+    for e in rows:
+        extra = e.get("cmd") or e.get("tool") or e.get("aspect") or ""
+        console.print(Text(f"  {e.get('ts', '')}  {e.get('action', '')}  {str(extra)[:70]}", style=DIM))
 
 
 def _list_cases(console: Console) -> None:

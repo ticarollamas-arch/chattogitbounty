@@ -88,8 +88,18 @@ class ContextTooLarge(LLMError):
     pass
 
 
+class QuotaExceeded(LLMError):
+    """Cota/créditos esgotados (não adianta repetir nesta sessão)."""
+    pass
+
+
 class AllProvidersFailed(LLMError):
     pass
+
+
+# sinais, no corpo de um 429, de que é cota/créditos (permanente) e não limite por minuto
+_QUOTA_SIGNS = ("insufficient_quota", "insufficient credits", "quota", "daily limit",
+                "billing", "exceeded your current", "out of credits", "no credits")
 
 
 @dataclass
@@ -231,6 +241,11 @@ class Provider:
                 raise LLMError(f"{self.label} 400: {err.get('message', body)}")
             if r.status_code in (413,):
                 raise ContextTooLarge(_parse_error(body).get("message", body))
+            if r.status_code == 402:
+                raise QuotaExceeded(f"{self.label}: cota/créditos esgotados (402).")
+            if r.status_code == 429 and any(s in body.lower() for s in _QUOTA_SIGNS):
+                raise QuotaExceeded(f"{self.label}: cota/créditos esgotados — "
+                                    f"{_parse_error(body).get('message', '')[:160]}")
             if r.status_code in (429, 500, 502, 503, 504):
                 last = f"{r.status_code}: {_parse_error(body).get('message', body)[:160]}"
                 if attempt == self.max_retries:
@@ -454,6 +469,8 @@ class Router:
             raise LLMError("nenhum provedor configurado. Use /providers para adicionar uma chave.")
         self.providers = providers
         self.active = providers[0]
+        self.down: dict[str, str] = {}       # circuit ABERTO (sessão): chave/cota inválida
+        self.cooldown: dict[str, float] = {}  # pausa curta após falha transitória
 
     def set_active(self, name: str) -> bool:
         for p in self.providers:
@@ -462,21 +479,45 @@ class Router:
                 return True
         return False
 
+    def status(self) -> list[dict]:
+        now = time.time()
+        return [{"provider": p.name, "model": p.model,
+                 "estado": ("desativado: " + self.down[p.name]) if p.name in self.down
+                 else ("em pausa" if self.cooldown.get(p.name, 0) > now else "ok")}
+                for p in self.providers]
+
+    def _chain(self):
+        now = time.time()
+        usable = [p for p in self.providers if p.name not in self.down]
+        if not usable:
+            return []
+        ready = [p for p in usable if self.cooldown.get(p.name, 0) <= now]
+        pool = ready or usable  # se todos em pausa, tenta assim mesmo
+        pool.sort(key=lambda p: (p is not self.active))  # ativo primeiro
+        return pool
+
     def stream_chat(self, messages, tools=None, temperature=0.3, max_tokens=4096, on_wait=None):
         """Tenta o provedor ativo; em erro de servidor/rede, cai para os próximos.
+        Chave inválida/cota esgotada abre o circuito do provedor na sessão (não reinsiste).
         Erros do próprio modelo (tool_use_failed, contexto) sobem para o agente."""
-        chain = [self.active] + [p for p in self.providers if p is not self.active]
+        chain = self._chain()
+        if not chain:
+            raise AllProvidersFailed("todos os provedores estão indisponíveis nesta sessão — "
+                                     + " | ".join(f"{k}: {v}" for k, v in self.down.items()))
         errs = []
         for i, prov in enumerate(chain):
             try:
                 yield from prov.stream_chat(messages, tools, temperature, max_tokens, on_wait)
+                self.cooldown.pop(prov.name, None)
                 return
             except (ToolUseFailed, ContextTooLarge):
                 raise
-            except AuthError as e:
+            except (AuthError, QuotaExceeded) as e:
+                self.down[prov.name] = str(e)       # circuit breaker: não tenta de novo na sessão
                 errs.append(str(e))
                 continue
             except LLMError as e:
+                self.cooldown[prov.name] = time.time() + 120  # pausa transitória
                 errs.append(str(e))
                 if on_wait and i + 1 < len(chain):
                     on_wait(0, f"{prov.label} falhou; tentando {chain[i+1].label}")

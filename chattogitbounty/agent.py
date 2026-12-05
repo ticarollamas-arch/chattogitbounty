@@ -3,6 +3,8 @@ from __future__ import annotations
 
 import difflib
 import json
+import os
+import sys
 import time
 import uuid
 from datetime import datetime
@@ -16,7 +18,10 @@ from rich.syntax import Syntax
 from rich.text import Text
 
 from . import agents as agents_mod
+from . import checkpoints
+from . import confirm
 from . import discovery
+from . import tokens
 from .config import SESSIONS_DIR, Config
 from .providers import AllProvidersFailed, AuthError, ContextTooLarge, LLMError, ToolUseFailed
 from .prompts import COMPACT_PROMPT, SYSTEM_PROMPT, environment_block
@@ -48,6 +53,8 @@ class Agent:
         self._tools_cache = ""
         self.refresh_clients()
         self.messages: list[dict] = []
+        self._compact_gain = None   # ganho da última compactação (evita repetir sem efeito)
+        self.checkpoint = None      # checkpoint da tarefa atual
         self.session_id = datetime.now().strftime("%Y%m%d-%H%M%S-") + uuid.uuid4().hex[:4]
         self.allowed_tools: set[str] = set()
         self.usage = {"prompt": 0, "completion": 0, "requests": 0}
@@ -91,7 +98,29 @@ class Agent:
         return [self.system_message()] + self.messages
 
     def estimate_tokens(self) -> int:
-        return int(len(json.dumps(self._payload_messages(), ensure_ascii=False)) / 3.6)
+        return tokens.estimate(self._payload_messages())
+
+    def _context_limit(self) -> int:
+        return tokens.budget(self.cfg.active_model, self.cfg.compact_at_tokens)
+
+    def _manage_context(self) -> None:
+        """Mantém o contexto dentro do limite sem compactar em loop quando não adianta."""
+        limit = self._context_limit()
+        if self.estimate_tokens() <= limit:
+            return
+        tokens.dedupe_tool_outputs(self.messages)
+        before = self.estimate_tokens()
+        if before <= limit:
+            return
+        # se a última compactação quase não reduziu, não resuma de novo: corte saídas grandes
+        if self._compact_gain is not None and self._compact_gain < 0.1:
+            cut = tokens.trim_tool_outputs(self.messages, int(limit * 0.8))
+            if cut:
+                self.console.print(Text(f"✂ cortei {cut} saída(s) grande(s) para caber no contexto", style=DIM))
+            if self.estimate_tokens() > limit:   # ainda grande: compacta uma vez mais
+                self.compact()
+            return
+        self.compact()
 
     # ------------------------------------------------------------------ main loop
     def run(self, user_text: str) -> str:
@@ -100,10 +129,10 @@ class Agent:
         steps = 0
         tool_fail_retries = 0
         max_steps = self.cfg.max_steps
+        self.checkpoint = checkpoints.new(user_text, self.session_id)
         try:
             while True:
-                if self.estimate_tokens() > self.cfg.compact_at_tokens:
-                    self.compact()
+                self._manage_context()
                 steps += 1
                 if steps > max_steps:
                     self.console.print(Text(f"⚠ limite de {max_steps} passos atingido. "
@@ -137,15 +166,19 @@ class Agent:
                 if not calls:
                     break
                 self._execute_calls(calls)
+            checkpoints.finish(self.checkpoint, "concluída")
         except Interrupted:
             self.console.print(Text("\n⏹ interrompido.", style="yellow"))
             self._repair_dangling()
+            checkpoints.finish(self.checkpoint, "interrompida")
         except AuthError as e:
             self.console.print(Text(f"✕ {e}", style=ERR))
             self.messages.pop() if self.messages and self.messages[-1]["role"] == "user" else None
+            checkpoints.finish(self.checkpoint, "falha", str(e))
         except LLMError as e:
             self.console.print(Text(f"✕ erro da API: {e}", style=ERR))
             self._repair_dangling()
+            checkpoints.finish(self.checkpoint, "falha", str(e))
         self.save_session()
         return final_text
 
@@ -241,6 +274,7 @@ class Agent:
             self.console.print(Text(f"   ↳ negado{': ' + reason if reason else ''}", style=ERR))
             return ("A usuária NEGOU esta ação." + (f" Comentário dela: {reason}" if reason else "")
                     + " Não tente de novo da mesma forma; ajuste o plano ou pergunte o que ela prefere.")
+        checkpoints.record_tool(self.checkpoint, name)
         t0 = time.time()
         try:
             result = tool.func(self.ctx, **args)
@@ -273,6 +307,23 @@ class Agent:
             return True, ""
         return self._ask_permission(tool, args, danger)
 
+    def _read_line(self, prompt: str) -> str:
+        """Lê uma linha descartando qualquer sobra digitada durante a operação.
+        Sem o flush, uma tecla adiantada vira o 1º caractere e 'sim' chega como 'im'."""
+        try:
+            if sys.stdin.isatty() and os.name != "nt":
+                import termios
+                termios.tcflush(sys.stdin.fileno(), termios.TCIFLUSH)
+        except Exception:  # noqa: BLE001
+            pass
+        try:
+            return input(prompt).strip()
+        except EOFError:
+            return ""
+
+    def _verdict(self, ans: str) -> str:
+        return confirm.verdict(ans)
+
     def _ask_permission(self, tool, args, danger) -> tuple[bool, str]:
         body = self._preview(tool, args)
         title = f"Permitir {tool.name}?"
@@ -284,13 +335,11 @@ class Agent:
         if danger:
             opts = "[s]im  [n]ão  (ou escreva uma instrução)"
         self.console.print(Text(opts, style=DIM))
-        try:
-            ans = input("  › ").strip()
-        except EOFError:
-            return False, ""
+        ans = self._read_line("  › ")
+        verdict = self._verdict(ans)
         low = ans.lower()
-        if low in ("s", "sim", "y", "yes", ""):
-            return (True, "") if ans or not danger else (False, "")
+        if verdict == "yes":
+            return True, ""
         if low in ("t", "sempre") and not danger:
             self.allowed_tools.add(tool.name)
             return True, ""
@@ -298,8 +347,12 @@ class Agent:
             self.cfg.mode = "auto"
             self.console.print(Text("modo autônomo ativado (/ask para voltar).", style=PL))
             return True, ""
-        if low in ("n", "nao", "não", "no"):
+        if verdict == "no":
             return False, ""
+        # resposta vazia: conveniência fora de perigo; em ação perigosa, NUNCA é sim
+        if ans == "":
+            return (not danger), ""
+        # qualquer outra coisa é uma instrução, nunca uma autorização perigosa
         return False, ans
 
     def _preview(self, tool, args):
@@ -329,13 +382,11 @@ class Agent:
                       word_wrap=True)
 
     def _confirm(self, title: str, detail: str) -> bool:
-        if self.cfg.mode == "auto":
-            return True
-        self.console.print(Panel(detail, title=title, border_style=P))
-        try:
-            return input("  [s/n] › ").strip().lower() in ("s", "sim", "y", "")
-        except EOFError:
-            return False
+        # ctx.ask: o runner só chama quando a confirmação é obrigatória (intrusivo/perigoso),
+        # então aqui SEMPRE exigimos "sim" explícito — Enter/ambíguo nunca autoriza.
+        danger = title.startswith("⚠") or "PERIGOSA" in title
+        self.console.print(Panel(detail, title=title, border_style=ERR if danger else P))
+        return self._verdict(self._read_line("  [s/n] › ")) == "yes"
 
     # ------------------------------------------------------------------ display
     def _show_call(self, name: str, summary: str, color: str = P) -> None:
@@ -378,6 +429,7 @@ class Agent:
     def compact(self, force: bool = False) -> None:
         if len(self.messages) < 6 and not force:
             return
+        before = self.estimate_tokens()
         # Mantém as mensagens recentes a partir de uma mensagem de usuária.
         keep_from = len(self.messages)
         users_seen = 0
@@ -412,7 +464,10 @@ class Agent:
         self.messages = [{"role": "user", "content": f"[Resumo da conversa até aqui]\n{summary}"},
                          {"role": "assistant", "content": "Entendido, contexto carregado. Continuando."}] + recent
         self._repair_dangling()
-        self.console.print(Text(f"✓ contexto compactado (~{self.estimate_tokens()} tokens)", style=DIM))
+        after = self.estimate_tokens()
+        self._compact_gain = (before - after) / before if before else 0.0
+        self.console.print(Text(f"✓ contexto compactado (~{after} tokens, "
+                                f"-{int(self._compact_gain*100)}%)", style=DIM))
 
     # ------------------------------------------------------------------ sessions
     def save_session(self) -> None:

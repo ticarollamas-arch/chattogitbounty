@@ -5,4 +5,4 @@ usa as ferramentas instaladas, opera em escopo autorizado (Red/Blue/Purple,
 bug bounty, pentest, wireless, DFIR, SOC) e roda em modelos remotos de IA
 (Groq, Gemini, OpenAI, Anthropic, DeepSeek, OpenRouter) — leve para 4 GB de RAM.
 """
-__version__ = "2.0.0"
+__version__ = "2.1.0"
