@@ -18,11 +18,11 @@ SESSIONS_DIR = APP_DIR / "sessions"
 HISTORY_FILE = APP_DIR / "history.txt"
 GLOBAL_SCOPE_FILE = APP_DIR / "scope.json"
 
-DEFAULT_MODEL = "openai/gpt-oss-120b"
+DEFAULT_MODEL = "llama-3.3-70b-versatile"
 FALLBACK_MODELS = [
-    "openai/gpt-oss-120b",
-    "moonshotai/kimi-k2-instruct-0905",
     "llama-3.3-70b-versatile",
+    "moonshotai/kimi-k2-instruct-0905",
+    "openai/gpt-oss-120b",
     "qwen/qwen3-32b",
     "openai/gpt-oss-20b",
 ]
@@ -38,8 +38,8 @@ class Config:
     mode: str = "ask"            # ask | auto | plan
     temperature: float = 0.3
     max_tokens: int = 8192
-    max_steps: int = 80           # passos de ferramenta por pedido
-    compact_at_tokens: int = 48000
+    max_steps: int = 40           # passos de ferramenta por pedido
+    compact_at_tokens: int = 30000
     tool_output_limit: int = 14000
     git_name: str = ""
     git_email: str = ""
@@ -56,6 +56,10 @@ class Config:
                 data = {}
         known = {k: v for k, v in data.items() if k in cls.__dataclass_fields__}
         cfg = cls(**known)
+        # Migração: quem salvou o antigo modelo padrão (pesado, lento no plano
+        # gratuito) passa automaticamente para o novo padrão rápido.
+        if cfg.model == "openai/gpt-oss-120b":
+            cfg.model = DEFAULT_MODEL
         cfg.groq_api_key = os.environ.get("GROQ_API_KEY", cfg.groq_api_key)
         cfg.github_token = os.environ.get("GITHUB_TOKEN", os.environ.get("GH_TOKEN", cfg.github_token))
         if os.environ.get("CTGB_MODEL"):

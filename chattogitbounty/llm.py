@@ -47,7 +47,7 @@ class StreamEvent:
 
 class GroqClient:
     def __init__(self, api_key: str, model: str, base_url: str = GROQ_BASE_URL,
-                 timeout: float = 180.0, max_retries: int = 6):
+                 timeout: float = 120.0, max_retries: int = 4):
         self.api_key = api_key
         self.model = model
         self.base_url = base_url.rstrip("/")
@@ -89,7 +89,7 @@ class GroqClient:
                 if on_wait:
                     on_wait(wait, last)
                 time.sleep(wait)
-                delay = min(delay * 2, 60)
+                delay = min(delay * 2, 20)
                 continue
 
             if r.status_code == 200:
@@ -116,11 +116,11 @@ class GroqClient:
                     wait = float(ra) if ra else delay
                 except ValueError:
                     wait = delay
-                wait = min(wait, 90) + random.random()
+                wait = min(wait, 25) + random.random()
                 if on_wait:
                     on_wait(wait, last)
                 time.sleep(wait)
-                delay = min(delay * 2, 60)
+                delay = min(delay * 2, 20)
                 continue
             raise LLMError(f"{r.status_code}: {_parse_error(body).get('message', body)}")
         raise LLMError(f"Falhou após {self.max_retries} tentativas ({last}).")

@@ -67,7 +67,7 @@ class Agent:
         final_text = ""
         steps = 0
         tool_fail_retries = 0
-        max_steps = self.cfg.max_steps * (2 if self.cfg.mode == "auto" else 1)
+        max_steps = self.cfg.max_steps
         try:
             while True:
                 if self.estimate_tokens() > self.cfg.compact_at_tokens:
