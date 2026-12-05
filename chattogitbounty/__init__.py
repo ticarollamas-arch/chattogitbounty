@@ -1,2 +1,8 @@
-"""ChatToGitBounty — agente autônomo de bug bounty, ferramentas e GitHub (Groq)."""
-__version__ = "1.0.0"
+"""ChatToGitBounty 2.0 — Kali Security Agent.
+
+Agente de terminal que controla o Kali Linux por linguagem natural: descobre e
+usa as ferramentas instaladas, opera em escopo autorizado (Red/Blue/Purple,
+bug bounty, pentest, wireless, DFIR, SOC) e roda em modelos remotos de IA
+(Groq, Gemini, OpenAI, Anthropic, DeepSeek, OpenRouter) — leve para 4 GB de RAM.
+"""
+__version__ = "2.0.0"

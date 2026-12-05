@@ -61,9 +61,11 @@ def server():
 
 
 def make_agent(tmp_path, base_url, mode="auto"):
-    cfg = Config(groq_api_key="test", mode=mode)
+    cfg = Config(mode=mode)
+    cfg.providers = {"groq": {"api_key": "test", "model": "llama-3.3-70b-versatile",
+                             "base_url": base_url, "enabled": True}}
+    cfg.active_provider = "groq"
     agent = Agent(cfg, Console(file=open(os.devnull, "w"), width=100), tmp_path)
-    agent.client.base_url = base_url
     agent.save_session = lambda: None
     return agent
 

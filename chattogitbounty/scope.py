@@ -30,6 +30,20 @@ def _host_of(target: str) -> str:
     return host.lower().rstrip(".")
 
 
+def is_private(target: str) -> bool:
+    """True se o alvo é loopback/rede privada/.local — permitido no modo LAB."""
+    host = _host_of(target)
+    if not host:
+        return False
+    if host in ("localhost",) or host.endswith(".local") or host.endswith(".lab"):
+        return True
+    try:
+        ip = ipaddress.ip_address(host)
+        return ip.is_private or ip.is_loopback or ip.is_link_local
+    except ValueError:
+        return False
+
+
 class Scope:
     def __init__(self, cwd: Path):
         local = cwd / ".ctgb" / "scope.json"
