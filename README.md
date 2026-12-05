@@ -1,155 +1,126 @@
-<p align="center"><img src="assets/banner.svg" alt="ChatToGitBounty — agente autônomo de bug bounty, ferramentas e GitHub" width="100%"></p>
+<p align="center"><img src="assets/banner.svg" alt="ChatToGitBounty 2.0 — Kali Security Agent" width="100%"></p>
 
-<h1 align="center">ChatToGitBounty</h1>
+<h1 align="center">ChatToGitBounty 2.0 — Kali Security Agent</h1>
 
 <p align="center">
-  <b>Agente autônomo de terminal que cria ferramentas, faz bug bounty dentro do escopo e cuida do seu GitHub — rodando na API do Groq.</b><br>
+  <b>Transforme o seu Kali Linux numa estação de cibersegurança controlada por linguagem natural.</b><br>
   por <b>Ana Caroline Lamas</b> · CyberHuntLab
 </p>
 
 <p align="center">
   <img src="https://img.shields.io/badge/Python-3.10%2B-3776AB?logo=python&logoColor=white" alt="Python 3.10+">
-  <img src="https://img.shields.io/badge/LLM-Groq-8B5CF6" alt="Groq">
-  <img src="https://img.shields.io/badge/modo-autônomo-C4B5FD" alt="Autônomo">
-  <img src="https://img.shields.io/badge/bug_bounty-escopo_primeiro-EF4444" alt="Escopo primeiro">
+  <img src="https://img.shields.io/badge/IA-Groq_·_Gemini_·_OpenAI_·_Anthropic_·_DeepSeek_·_OpenRouter-8B5CF6" alt="Multi-provedor">
+  <img src="https://img.shields.io/badge/RAM-4_GB-22D3EE" alt="Leve">
+  <img src="https://img.shields.io/badge/escopo-primeiro-EF4444" alt="Escopo primeiro">
   <img src="https://img.shields.io/badge/licença-MIT-22D3EE" alt="MIT">
 </p>
 
 ---
 
-Você escreve duas linhas; ele planeja, escreve o código, roda, testa, corrige, gera README com banner, CSV e imagens, empacota em `.zip` e, se você pedir, publica no GitHub. É um agente de verdade: tem acesso ao seu terminal, aos seus arquivos, à web e à API do GitHub, e trabalha em ciclo **entender → planejar → executar → verificar → relatar** até a tarefa estar pronta.
+Você fala em português; ela descobre a ferramenta certa do Kali, valida o escopo e o modo,
+executa, interpreta a saída real e entrega evidência e relatório. Nada de modelo local:
+a inteligência roda por API (seis provedores à escolha), então **cabe num notebook de 4 GB**.
 
-<p align="center"><img src="assets/terminal.png" alt="Sessão de exemplo no terminal" width="92%"><br><sub>Exemplo ilustrativo de uma sessão.</sub></p>
-
-## ✨ Recursos
+## ✨ O que mudou na 2.0
 
 | | |
 |---|---|
-| 🤖 **Agente autônomo** | Loop de ferramentas com plano visível (checklist), chamadas em paralelo, autocorreção de erros e até 160 passos por pedido no modo `/auto`. |
-| 🖥️ **Terminal real** | Executa comandos (bash/PowerShell), lembra o `cd`, roda servidores em segundo plano e lê os logs. |
-| 📝 **Arquivos** | Lê, cria e edita com diff de confirmação; busca com glob e regex (usa `ripgrep` se tiver). |
-| 🐙 **GitHub** | Cria repositório, envia pasta inteira, edita README do perfil, abre release com o `.zip` anexado, e acessa qualquer endpoint REST. |
-| 🎨 **Banner no seu layout** | Gera banners SVG/PNG 1200×340 iguais ao do seu perfil: hexágono `>_`, gradiente ciano→roxo→vermelho, selos e terminal decorativo. |
-| 📦 **Entrega completa** | README com banner e badges, CSV, imagens, testes, LICENSE e `.zip` sem `.env`, chaves ou `.git`. |
-| 🎯 **Bug bounty com escopo** | Arquivo de escopo por projeto; `http_request` só sai para hosts autorizados e respeita o limite de requisições. Relatórios com CVSS, CWE, passos e PoC mínima. |
-| 🧠 **Engenharia de prompt** | `/prompt <ideia>` transforma 2 linhas numa especificação completa com critérios de aceite. |
-| 🔐 **Permissões** | `ask` (confirma), `auto` (autônomo), `plan` (só leitura). Comandos destrutivos (`rm -rf /`, `git push --force`, `curl … \| sh`…) **sempre** pedem confirmação. |
-| 💾 **Memória e sessões** | Compacta o contexto sozinho, salva e retoma conversas, lê `CHATTOGITBOUNTY.md` da pasta como memória do projeto. |
-| ⚡ **Groq** | Streaming, retentativa automática em limite de taxa (429), troca de modelo com `/model`. |
+| 🧠 **Multi-provedor de IA** | Groq, Gemini, OpenAI, Anthropic, DeepSeek e OpenRouter, com **fallback** automático, streaming e compactação de contexto. Sem Ollama, sem GPU, sem baixar modelos. |
+| 🧰 **Integração com o Kali** | Descobre as ferramentas instaladas e versões, lê `--help`/man, escolhe a adequada, aponta dependências ausentes e pede aprovação para instalar. Catálogo **extensível** de 88 ferramentas. |
+| 🛡️ **5 modos** | `PLAN` · `ASK` · `AUTO` · `SOC` (defensivo) · `LAB` (laboratório isolado). |
+| 🎯 **22 especializações** | Red/Blue/Purple, Bug Bounty, Pentest, Wireless, Web, API, Android, Reversa, Malware, Forense, Resposta a incidentes, OSINT, Threat Intel, Netmon, Logs, DevSecOps, Containers, Auditoria de código/infra, Hardening. |
+| 🔒 **Escopo primeiro + auditoria** | Alvo fora do escopo é bloqueado; tudo com timeout, limite de memória, recusa de root e log de auditoria com segredos redigidos. |
+| 📋 **Relatórios técnicos** | Gera caso com evidências e relatório (CVSS, CWE, passos, PoC, impacto, remediação) no padrão HackerOne/Bugcrowd. |
+| 🧪 **Honestidade** | Interpreta a saída real das ferramentas; nunca inventa resultado. |
 
-## 🚀 Instalação
-
-Requisitos: Python 3.10+ e uma chave gratuita do Groq em <https://console.groq.com/keys>.
-
-**Linux / macOS / WSL / Kali**
+## 🚀 Instalação (Kali / Debian — resolve o `externally-managed-environment`)
 
 ```bash
 unzip chattogitbounty.zip && cd chattogitbounty
-```
-
-```bash
 ./install.sh
 ```
 
-**Windows (PowerShell)**
+O `install.sh` cria um **ambiente virtual** em `~/.chattogitbounty/venv` (sem
+`--break-system-packages`) e instala os comandos `ctgb`, `chattogitbounty` e
+`chattogitbouty` em `~/.local/bin`. Se faltar o venv: `sudo apt-get install -y python3-venv`.
 
-```powershell
-cd chattogitbounty; ./install.ps1
-```
-
-**Ou com pip direto**
-
-```bash
-pip install .
-```
-
-Na primeira execução ele pede a `GROQ_API_KEY` (valida na hora) e, opcionalmente, o `GITHUB_TOKEN` (escopos `repo` e `workflow`, crie em <https://github.com/settings/tokens>). Os dois ficam em `~/.chattogitbounty/config.json` com permissão `600`. Variáveis de ambiente `GROQ_API_KEY` e `GITHUB_TOKEN` têm prioridade.
+Na primeira execução ela pede a chave de **um** provedor de IA (as demais você
+adiciona depois com `/providers`). As chaves ficam só no seu PC, em
+`~/.chattogitbounty/config.json` (permissão `600`). Variáveis de ambiente
+(`GROQ_API_KEY`, `GEMINI_API_KEY`, `OPENAI_API_KEY`, `ANTHROPIC_API_KEY`,
+`DEEPSEEK_API_KEY`, `OPENROUTER_API_KEY`, `GITHUB_TOKEN`) têm prioridade.
 
 ## 🕹️ Uso
 
 ```bash
-ctgb
+ctgb                      # abre a conversa
+ctgb --soc                # já em modo defensivo
+ctgb -a bugbounty         # começa na especialização de bug bounty
+ctgb -p "liste as ferramentas de forense instaladas"   # roda e sai
 ```
 
-```bash
-ctgb --auto "crie um scanner passivo de subdomínios com crt.sh, README com banner e zip"
-```
+Exemplos em português:
 
-```bash
-ctgb -p "resuma o que este repositório faz" -C ~/projetos/CWE-Cover-2.0
-```
-
-Também funcionam os nomes `chattogitbounty` e `chattogitbouty`.
-
-### Exemplos de pedidos
-
-Veja [`examples/pedidos.csv`](examples/pedidos.csv). Alguns:
-
-- `crie uma ferramenta de detecção de CORS mal configurado, com testes, README, banner e zip`
-- `adicione o projeto novo na tabela de soluções do meu README do GitHub`
-- `publique a pasta ./recon-tool como repositório público e crie a release v1.0 com o zip`
-- `escreva o relatório do IDOR em /api/orders/{id} no formato da HackerOne`
-- `crie uma landing page do CyberHuntLab e rode localmente`
-- `/prompt dashboard de achados de bug bounty com filtro por severidade`
+- `descubra quais scanners web eu tenho instalados`
+- `faça recon passivo do escopo autorizado e me proponha um plano` (modo `/plan`)
+- `rode um nmap de versão no alvo em escopo e interprete o resultado`
+- `estou sob ataque? faça um panorama defensivo` (modo `/soc`)
+- `faça a triagem estática deste arquivo suspeito sem executá-lo`
+- `gere o relatório do IDOR em /api/orders/{id} no formato da HackerOne`
 
 ### Comandos
 
 | Comando | O que faz |
 |---|---|
-| `/auto` · `/ask` · `/plan` | modo autônomo · com confirmação · só leitura |
-| `/prompt <ideia>` | gera um prompt profissional completo |
-| `/scope add <host>` · `/scope out <host>` · `/scope rm <host>` · `/scope program <nome>` · `/scope rate <n>` · `/scope local` | escopo de bug bounty |
-| `/model <nome>` · `/models` | trocar / listar modelos do Groq |
-| `/key` · `/github-token` | configurar chaves |
-| `/cd <pasta>` | mudar a pasta de trabalho |
-| `/compact` · `/clear` | compactar contexto · nova conversa |
-| `/sessions` · `/resume [id]` | listar / retomar conversas (`ctgb -r` retoma a última) |
-| `/usage` · `/config` · `/banner` | tokens · configuração · banner |
-| `!comando` | roda direto no shell |
+| `/plan` `/ask` `/auto` `/soc` `/lab` | troca o modo de permissão |
+| `/agent <área>` | ativa uma especialização (ver [docs/AGENTS.md](docs/AGENTS.md)) |
+| `/tools [categoria]` | ferramentas do catálogo e quais estão instaladas |
+| `/providers` · `/provider <nome>` · `/models` · `/model <nome>` | IA |
+| `/key` · `/github-token` | chaves |
+| `/wireless` · `/soc` | diagnóstico wireless · panorama defensivo |
+| `/forensics <arq>` · `/malware <arq>` | info forense · triagem estática |
+| `/scope …` | escopo autorizado |
+| `/report` · `/status` · `/stop` | relatórios · recursos · interromper |
+| `/cd` `/compact` `/clear` `/sessions` `/resume` `/usage` `/config` `/banner` `/exit` | utilidades |
 
-Termine a linha com `\` para escrever em várias linhas. `Ctrl+C` interrompe a tarefa atual sem perder a conversa.
+`!comando` roda no shell · termine a linha com `\` para várias linhas · `Ctrl+C` interrompe.
 
-## 🎯 Bug bounty: escopo primeiro
+## 🎯 Bug bounty / pentest: escopo primeiro
 
 ```bash
-cp examples/scope.json .ctgb/scope.json
+/scope local
+/scope program "Bugcrowd — exemplo"
+/scope add *.exemplo.com.br
+/scope rate 2
 ```
 
-Ou dentro do chat: `/scope local`, `/scope program Google VRP`, `/scope add *.example.com`.
-
-- `http_request` recusa qualquer host fora de `in_scope` ou dentro de `out_of_scope` (suporta `*.dominio`, host exato e faixas CIDR).
-- Limite de requisições por segundo configurável (padrão 2/s).
-- O agente separa **suspeita → hipótese → achado confirmado** e só escreve relatório com evidência reprodutível.
-- Nada de DoS, engenharia social, malware ou acesso a dados de terceiros além do mínimo para provar impacto.
+`run_security_tool` só dispara contra hosts em escopo; fora dele, bloqueia. No modo
+`LAB`, só alvos privados/isolados.
 
 ## 🧱 Arquitetura
 
-```mermaid
-flowchart LR
-  U[Você: 2 linhas] --> C[CLI · REPL roxo]
-  C --> A[Agente<br/>loop de ferramentas]
-  A <-->|streaming + tool calls| G[(Groq API)]
-  A --> P{Permissões<br/>ask · auto · plan}
-  P --> T1[Terminal]
-  P --> T2[Arquivos]
-  P --> T3[Web / http_request]
-  P --> T4[GitHub REST]
-  P --> T5[Banner · ZIP · PNG]
-  T3 --> S[Escopo + rate limit]
-  A --> M[Compactação de contexto<br/>sessões salvas]
-```
-
 ```
 chattogitbounty/
-├── cli.py          REPL, comandos /barra, setup inicial
-├── agent.py        loop LLM ⇄ ferramentas, permissões, compactação, sessões
-├── llm.py          cliente Groq: SSE, tool calls, retry 429/5xx
-├── prompts.py      prompt do sistema (autonomia, qualidade, GitHub, bug bounty)
-├── banner.py       banner do terminal no layout do GitHub
-├── scope.py        escopo autorizado e limite de taxa
-├── config.py       ~/.chattogitbounty/config.json (600)
-└── tools/          files · shell · web · github · artifacts · planning
+├── cli.py          REPL, comandos /barra, setup
+├── agent.py        laço LLM ⇄ ferramentas, modos, compactação, sessões
+├── providers.py    Groq/Gemini/OpenAI/Anthropic/DeepSeek/OpenRouter + fallback
+├── config.py       config.json (600), migração da v1, multi-provedor
+├── catalog.py      catálogo extensível de ferramentas (metadados)
+├── discovery.py    descoberta do que está instalado (versão, man/help)
+├── runner.py       execução validada: modo, escopo, timeout, root, auditoria
+├── scope.py        escopo autorizado + alvo privado (LAB)
+├── audit.py        log de auditoria + redação de segredos
+├── agents.py       22 especializações (personas)
+├── soc.py          monitoramento defensivo (read-only)
+├── wireless.py     diagnóstico wireless de redes próprias
+├── forensics.py    forense + triagem estática de malware
+├── report.py       casos e relatórios técnicos
+├── prompts.py      prompt do sistema 2.0
+├── banner.py       banner roxo do CyberHuntLab
+└── tools/          files · shell · web · github · artifacts · planning · security
 ```
+
+Detalhes: [docs/AGENTS.md](docs/AGENTS.md) · [docs/TOOLS.md](docs/TOOLS.md) · [docs/SECURITY.md](docs/SECURITY.md).
 
 ## 🧪 Testes
 
@@ -157,18 +128,16 @@ chattogitbounty/
 pip install -e ".[dev]" && pytest -q
 ```
 
-Os testes sobem um servidor Groq falso com SSE e verificam o ciclo completo (tool call fragmentado → execução → resposta final), o modo plano somente leitura, o escopo, a detecção de comandos perigosos, o zip sem segredos e o banner.
+`tests/test_v2.py` cobre, sem rede, a config e migração, as conversões e o streaming
+dos provedores (servidor SSE falso), o catálogo, o discovery, o runner
+(modos/escopo/root), o escopo privado, o SOC e o relatório. `tests/test_core.py`
+cobre o laço do agente, o modo plano, o escopo e o ZIP sem segredos.
 
 ## ⚠️ Uso ético
 
-Ferramenta para pesquisa de segurança **autorizada**. Teste apenas alvos em escopo de programas de bug bounty ou sistemas com permissão por escrito. No modo `/auto` o agente tem acesso ao seu terminal: use em pastas de projeto, revise o que ele publica e mantenha os tokens com o menor privilégio possível.
-
-## 🗺️ Roadmap
-
-- [ ] Integração MCP para ferramentas externas
-- [ ] Modo multiagente (recon, validação de falso positivo, redação de relatório)
-- [ ] Exportar relatório direto para HackerOne/Bugcrowd via API
-- [ ] Imagens no chat (modelos de visão do Groq)
+Ferramenta para pesquisa de segurança **autorizada**. Teste apenas alvos em escopo de
+programas de bug bounty ou sistemas com permissão por escrito. Wireless: só redes
+próprias. Malware: nunca executado fora do LAB. Veja [docs/SECURITY.md](docs/SECURITY.md).
 
 ## 📄 Licença
 

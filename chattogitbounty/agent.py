@@ -15,8 +15,10 @@ from rich.panel import Panel
 from rich.syntax import Syntax
 from rich.text import Text
 
+from . import agents as agents_mod
+from . import discovery
 from .config import SESSIONS_DIR, Config
-from .llm import AuthError, ContextTooLarge, GroqClient, LLMError, ToolUseFailed
+from .providers import AllProvidersFailed, AuthError, ContextTooLarge, LLMError, ToolUseFailed
 from .prompts import COMPACT_PROMPT, SYSTEM_PROMPT, environment_block
 from .scope import Scope
 from .tools import REGISTRY, ToolContext, all_schemas, load_all, parse_args
@@ -41,7 +43,10 @@ class Agent:
         self.console = console
         self.cwd = (cwd or Path.cwd()).resolve()
         self.scope = Scope(self.cwd)
-        self.client = GroqClient(config.groq_api_key, config.model)
+        self.router = None
+        self.client = None
+        self._tools_cache = ""
+        self.refresh_clients()
         self.messages: list[dict] = []
         self.session_id = datetime.now().strftime("%Y%m%d-%H%M%S-") + uuid.uuid4().hex[:4]
         self.allowed_tools: set[str] = set()
@@ -49,10 +54,37 @@ class Agent:
         self.ctx = ToolContext(cwd=self.cwd, config=config, console=console,
                                scope=self.scope, ask=self._confirm)
 
+    # ------------------------------------------------------------------ provedores
+    def refresh_clients(self) -> None:
+        """(Re)constrói o roteador de provedores a partir da configuração."""
+        try:
+            self.router = self.cfg.build_router()
+            if self.cfg.active_provider:
+                self.router.set_active(self.cfg.active_provider)
+            self.client = self.router.active
+        except LLMError:
+            self.router = None
+            self.client = None
+
+    def tools_resumo(self) -> str:
+        if not self._tools_cache:
+            try:
+                self._tools_cache = " · ".join(f"{k}: {v[0]}/{v[1]}"
+                                               for k, v in discovery.summary().items())
+            except Exception:  # noqa: BLE001
+                self._tools_cache = ""
+        return self._tools_cache
+
     # ------------------------------------------------------------------ prompt
     def system_message(self) -> dict:
+        esp = ""
+        if self.cfg.especializacao:
+            try:
+                esp = agents_mod.addendum(self.cfg.especializacao, discovery.installed_names())
+            except Exception:  # noqa: BLE001
+                esp = ""
         env = environment_block(self.ctx.cwd, self.cfg.mode, self.scope.summary(),
-                                self.cfg.mode == "plan")
+                                self.cfg.mode == "plan", esp, self.tools_resumo())
         return {"role": "system", "content": SYSTEM_PROMPT + "\n" + env}
 
     def _payload_messages(self) -> list[dict]:
@@ -119,9 +151,11 @@ class Agent:
 
     # ------------------------------------------------------------------ LLM call
     def _call_llm(self) -> tuple[str, list]:
-        tools = all_schemas(read_only=self.cfg.mode == "plan")
-        self.client.model = self.cfg.model
-        self.client.api_key = self.cfg.groq_api_key
+        if self.router is None:
+            self.refresh_clients()
+        if self.router is None:
+            raise LLMError("nenhum provedor de IA configurado. Use /providers para adicionar uma chave.")
+        tools = all_schemas(read_only=self.cfg.mode in ("plan", "soc"))
         buf: list[str] = []
         reasoning: list[str] = []
         calls: list = []
@@ -141,7 +175,7 @@ class Agent:
         try:
             with Live(render(), console=self.console, refresh_per_second=12,
                       transient=False, vertical_overflow="visible") as live:
-                for ev in self.client.stream_chat(self._payload_messages(), tools,
+                for ev in self.router.stream_chat(self._payload_messages(), tools,
                                                   self.cfg.temperature, self.cfg.max_tokens,
                                                   on_wait=on_wait):
                     if ev.kind == "text":
@@ -368,6 +402,8 @@ class Agent:
         text = "\n".join(transcript)[-60000:]
         with self.console.status(Text("compactando contexto…", style=DIM)):
             try:
+                if self.client is None:
+                    raise LLMError("sem provedor")
                 summary = self.client.complete(
                     [{"role": "system", "content": COMPACT_PROMPT}, {"role": "user", "content": text}],
                     max_tokens=2500)

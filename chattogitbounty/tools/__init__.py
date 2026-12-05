@@ -89,5 +89,5 @@ def load_all() -> None:
     global _loaded
     if _loaded:
         return
-    from . import files, shell, web, github, artifacts, planning  # noqa: F401
+    from . import files, shell, web, github, artifacts, planning, security  # noqa: F401
     _loaded = True

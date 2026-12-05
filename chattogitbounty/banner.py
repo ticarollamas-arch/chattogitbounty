@@ -97,24 +97,24 @@ def render_banner(console: Console, model: str = "", mode: str = "", compact: bo
     if compact or width < 70:
         t = Text()
         t.append("⬡ ", style=f"bold {PURPLE}")
-        t.append_text(gradient_text("ChatToGitBounty", bold=True, stops=(PURPLE_L, PURPLE, RED)))
+        t.append_text(gradient_text("ChatToGitBounty 2.0", bold=True, stops=(PURPLE_L, PURPLE, RED)))
         t.append(f"  v{__version__}", style=DIM)
         console.print(t)
         console.print(gradient_bar(min(width, 60)))
         return
 
-    title = gradient_text("ChatToGitBounty", bold=True, stops=(PURPLE_L, PURPLE, PURPLE_D))
+    title = gradient_text("ChatToGitBounty 2.0", bold=True, stops=(PURPLE_L, PURPLE, PURPLE_D))
     title.append(f"  v{__version__}", style=DIM)
-    sub = Text("Agente autônomo · Bug Bounty · Ferramentas · GitHub", style=f"bold {MUTED}")
-    mono = Text("AppSec · DevSecOps · Red Team · CyberHuntLab", style=CYAN)
+    sub = Text("Kali Security Agent · controle do Kali por linguagem natural", style=f"bold {MUTED}")
+    mono = Text("Red · Blue · Purple · Bug Bounty · DFIR · CyberHuntLab", style=CYAN)
     by = Text("by Ana Caroline Lamas", style=f"italic {PURPLE_L}")
 
     badges = Text()
-    badges.append_text(_badge("Groq · LLM", PURPLE, PURPLE_L))
+    badges.append_text(_badge("Multi-IA", PURPLE, PURPLE_L))
     badges.append("  ")
-    badges.append_text(_badge("Red Team", RED, "#FCA5A5"))
+    badges.append_text(_badge("Escopo primeiro", RED, "#FCA5A5"))
     badges.append("  ")
-    badges.append_text(_badge("Open Source", CYAN, "#67E8F9"))
+    badges.append_text(_badge("4 GB RAM", CYAN, "#67E8F9"))
 
     center = Group(Text(""), title, sub, mono, by, Text(""), badges)
 
