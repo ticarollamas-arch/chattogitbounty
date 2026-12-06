@@ -140,7 +140,22 @@ class Agent:
                 try:
                     text, calls = self._call_llm()
                     tool_fail_retries = 0
-                except (ToolUseFailed, ContextTooLarge) as e:
+                except ContextTooLarge as e:
+                    if len(self.messages) > 2:
+                        self.console.print(Text("⚠ Contexto excedido na API — compactando automaticamente...", style="yellow"))
+                        self.compact(force=True)
+                        try:
+                            text, calls = self._call_llm()
+                            tool_fail_retries = 0
+                        except (ToolUseFailed, ContextTooLarge) as e2:
+                            self.task_state = "incompleta"
+                            self.console.print(Text(str(e2), style=ERR))
+                            break
+                    else:
+                        self.task_state = "incompleta"
+                        self.console.print(Text(str(e), style=ERR))
+                        break
+                except ToolUseFailed as e:
                     self.task_state = "incompleta"
                     self.console.print(Text(str(e), style=ERR))
                     break
