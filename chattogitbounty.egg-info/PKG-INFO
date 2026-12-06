@@ -1,0 +1,85 @@
+Metadata-Version: 2.4
+Name: chattogitbounty
+Version: 3.0.0rc1
+Summary: ChatToGitBounty 3.0 RC1 — Kali Security Agent: controla o Kali Linux por linguagem natural, multi-provedor de IA (Groq, Gemini, OpenAI, Anthropic, DeepSeek, OpenRouter), leve para 4 GB de RAM.
+Author: Ana Caroline Lamas
+License: MIT
+Project-URL: Homepage, https://cyberhuntlab.com.br
+Project-URL: Repository, https://github.com/ticarollamas-arch/chattogitbounty
+Keywords: bug-bounty,kali-linux,security-agent,red-team,blue-team,pentest,dfir,soc,agent,llm,groq,gemini,openai,anthropic
+Requires-Python: >=3.10
+Description-Content-Type: text/markdown
+License-File: LICENSE
+Requires-Dist: rich>=13.7
+Requires-Dist: requests>=2.31
+Requires-Dist: prompt_toolkit>=3.0
+Provides-Extra: png
+Requires-Dist: cairosvg>=2.7; extra == "png"
+Provides-Extra: dev
+Requires-Dist: pytest>=8; extra == "dev"
+Dynamic: license-file
+
+# CyberHuntLab — ChatToGitBounty 3.0 RC1
+
+**Professional AI Security Workspace** · Created by Ana Caroline Lamas
+
+![CyberHuntLab](assets/banner.png)
+
+Website: https://cyberhuntlab.com.br · Original: https://github.com/ticarollamas-arch/chattogitbounty
+
+## Status da entrega
+
+Esta é uma versão candidata (3.0.0rc1), derivada do ZIP original cujo identificador de revisão é `395b6430cdadc0619c28d1363bcb78d5959464d7`. O ZIP declara 2.0.0, não 2.1. Não é a conclusão integral dos 37 requisitos. Foco: configuração, APIs, persistência, comandos locais, controles e instalação reversível. Não houve publicação remota nem teste com chaves reais.
+
+A CLI é um espaço de assistência profissional por API, inventário e diagnóstico locais explícitos, análise de dados fornecidos, administração e relatórios. Não é curso. O modelo não recebe acesso a shell, escrita arbitrária, ferramentas de rede, recuperação de segredos ou publicação automática. A execução direta `!comando` e o fallback automático de API foram desativados nesta candidata; módulos legados permanecem no código como referência de compatibilidade e não foram integralmente auditados. Não os exponha como executores do modelo. Os modos profissionais identificam o contexto; não garantem isolamento físico nem substituem revisão humana.
+
+## Instalação em Kali/Debian Linux
+
+Requisitos: Python >= 3.10, venv, 256 MiB livres, acesso à instalação de dependências Python; sem GPU, Ollama ou CUDA. Execute a partir da pasta extraída:
+
+```bash
+bash install.sh
+export PATH="$HOME/.local/bin:$PATH"
+ctgb --version
+ctgb
+```
+
+O instalador prepara uma nova venv antes de trocar links, preserva o diretório de dados e cria backup privado de config.json quando existente. A instalação anterior em `~/.chattogitbounty/venv` não é removida. O rollback é da versão do software, não do formato das configurações. Consulte `docs/UPGRADE.md` antes de atualizar.
+
+## Primeira configuração / diagnóstico
+
+Dentro do CTGB:
+
+```text
+/diagnose
+/keys
+/provider nvidia#1
+/models
+/model IDENTIFICADOR_EXATO_LISTADO
+/health
+```
+
+Se a conta não existir: `/addkey nvidia#1` (digite a chave no prompt oculto, nunca no comando). `/keys` informa cadastro, reconhecimento e habilitação, não prova conectividade. `/health` consulta catálogo da conta selecionada; não testa inferência. NVIDIA não tem modelo padrão inventado. Se a listagem não estiver disponível, consulte o catálogo oficial e selecione o identificador confirmado para sua conta. Não há garantia de cota gratuita ou preço. `/budget free` bloqueia inferência de todas as contas enquanto a gratuidade não estiver verificável. `/budget normal` permite voltar ao modo normal após confirmação; as configurações antigas continuam no modo normal se não possuírem free_only.
+
+## Operação
+
+- `/tools` e `/tools <categoria>`: inventário real conforme catálogo original.
+- `/soc`, `/wireless`, `/forensics <arquivo>`, `/malware <arquivo>`: operações locais legadas iniciadas pela pessoa; não são enviadas automaticamente para o modelo. Use apenas dados e ambientes próprios/autorizados; não são uma sandbox.
+- `/scope`, `/scope-import <arquivo.json>`, `/scope-check <alvo>`: regras declaradas, importação confirmada e verificação informativa; não comprovam autorização.
+- `/paste` seguido por várias linhas e `/fim`: texto inteiro; `/cancel` descarta. Ctrl+C durante inferência interrompe.
+- `/tasks`, `/history`, `/resume <id>`, `/clear`: sessões, histórico e recuperação do contexto conversacional. Não retomam processos interrompidos automaticamente.
+- `/report`: lista relatórios existentes; o módulo legado gera Markdown. Não há validação automática de CVSS ou achados nesta RC.
+- `/keys`, `/addkey`, `/removekey`, `/enablekey`, `/disablekey`, `/provider`, `/models`, `/model`, `/health`, `/api-status`, `/budget`, `/diagnose`, `/version`, `/help`, `/exit`.
+
+## Testes
+
+```bash
+python -m pip install '.[dev]'
+python -m pytest -o addopts='' -q
+```
+
+Use uma venv; não instale no Python de sistema do Kali. Testes locais usam mocks e servidores loopback. Veja `docs/TEST_RESULTS.md`, `docs/BUG_MATRIX.md`, `docs/PROVIDERS.md`, `SECURITY.md` e `CHANGELOG.md`.
+
+## Limites
+
+Não use esta candidata como produto estável ou como executor autônomo. Não houve verificação de todas as APIs, todos os formatos de importação, benchmark de modelos, auditoria completa de dependências, instalação em Kali real, integração GitHub autenticada ou testes de desempenho no hardware de referência. Não há evidências de correções desses itens. Os guias AGENTS.md e TOOLS.md originais são legados e não descrevem as permissões efetivas da RC1; o README e o código da CLI/agent são a referência desta entrega.

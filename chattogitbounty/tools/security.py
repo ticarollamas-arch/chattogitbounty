@@ -8,9 +8,16 @@ agente: quem decide executar é o runner, com um único pedido de aprovação.
 from __future__ import annotations
 
 import json
+import re
+import shlex
+import shutil
+import subprocess
+import sys
+from pathlib import Path
 
 from . import ToolContext, tool
-from .. import agents, catalog, discovery, forensics, report, runner, soc, wireless
+from .. import agents, audit, catalog, discovery, forensics, report, resources, runner, soc, wireless
+from .shell import BACKGROUND, _run_background, is_dangerous
 
 
 # --------------------------------------------------------------- descoberta
@@ -70,9 +77,53 @@ def suggest_tools(ctx: ToolContext, task: str) -> str:
       risk="read", summary=lambda a: a.get("name", "") + " " + " ".join(a.get("args", [])))
 def run_security_tool(ctx: ToolContext, name: str, args: list | None = None,
                       target: str = "", timeout: int = 180) -> str:
-    res = runner.run_tool(name, args or [], mode=ctx.config.mode, scope=ctx.scope,
-                          target=target, timeout=timeout, confirm=ctx.ask)
+    args = [str(a) for a in (args or [])]
+    spec = catalog.get(name)
+    if ctx.bounty is not None and spec is not None and spec.needs_scope and target:
+        permitido, por_que = ctx.bounty.record_tool(name, target, args)
+        if not permitido:
+            return f"REPETIDA (dedupe da sessão): {por_que}"
+        ctx.bounty.record_target(target)
+    if timeout > 300:
+        return _run_long_scan(ctx, name, args, target, timeout)
+    res = runner.run_tool(name, args, mode=ctx.config.mode, scope=ctx.scope,
+                          target=target, timeout=timeout, confirm=ctx.ask,
+                          min_ram_mb=getattr(ctx.config, "min_ram_mb", None))
     return res.as_text(ctx.config.tool_output_limit)
+
+
+def _run_long_scan(ctx: ToolContext, name: str, args: list, target: str, timeout: int) -> str:
+    """Varredura >300s vai para segundo plano SEM perder validações (precheck + confirmação)."""
+    spec, path, cmd, blocked = runner.precheck_tool(
+        name, args, mode=ctx.config.mode, scope=ctx.scope, target=target,
+        timeout=timeout, allow_root=False, min_ram_mb=getattr(ctx.config, "min_ram_mb", None))
+    if blocked is not None:
+        return blocked.as_text(ctx.config.tool_output_limit)
+    if resources.bg_active():
+        return ("BLOQUEADO: já existe uma varredura longa em segundo plano. Monitore com "
+                "check_background e encerre com kill=true antes de iniciar outra.")
+    danger = is_dangerous(cmd)
+    if danger or spec.risk in ("intrusive",):
+        title = f"⚠ AÇÃO PERIGOSA — {name}" if danger else f"Executar {name} ({spec.risk}) em segundo plano?"
+        if not ctx.ask(title, cmd + (f"\nalvo: {target}" if target else "")):
+            return "A usuária NEGOU esta ação."
+    if not resources.bg_start():
+        return "BLOQUEADO: outra varredura longa acabou de começar; aguarde e consulte check_background."
+    try:
+        msg = _run_background(ctx, shlex.join([path, *args]))
+        m = re.search(r"pid (\d+)", msg)
+        if not m:
+            resources.bg_done()
+            return f"ERRO ao iniciar em segundo plano: {msg}"
+        pid = int(m.group(1))
+        BACKGROUND[pid]["reserva"] = True
+        audit.log("run.background", {"tool": name, "cmd": cmd, "target": target, "pid": pid})
+        return (f"VARREDURA LONGA EM SEGUNDO PLANO (timeout de {timeout}s não se aplica aqui; "
+                f"o piso de RAM e a execução sequencial continuam valendo).\n"
+                f"Monitore com check_background(pid={pid}) e encerre com kill=true quando terminar.\n{msg}")
+    except Exception as e:  # noqa: BLE001
+        resources.bg_done()
+        return f"ERRO ao iniciar em segundo plano: {type(e).__name__}: {e}"
 
 
 @tool("install_tool",
@@ -82,6 +133,115 @@ def run_security_tool(ctx: ToolContext, name: str, args: list | None = None,
       risk="read", summary=lambda a: a.get("name", ""))
 def install_tool(ctx: ToolContext, name: str) -> str:
     return runner.install_tool(name, confirm=ctx.ask, allow=getattr(ctx.config, "allow_install", False))
+
+
+# --------------------------------------------------------------- ambiente
+_CRITICAS_KALI = ["nmap", "nuclei", "sqlmap", "httpx", "subfinder", "ffuf",
+                  "gobuster", "nikto", "tshark", "volatility3", "binwalk",
+                  "amass", "whatweb", "semgrep", "trivy", "yara"]
+
+
+@tool("env_health",
+      "Diagnóstico do ambiente para o bloco [STATUS DE ATUALIZAÇÃO & AMBIENTE]: RAM e disco "
+      "livres, estado do git (sujidade/branch), ferramentas críticas do Kali instaladas "
+      "(com versão) ou ausentes. check_updates=true consulta também pacotes Python "
+      "desatualizados (rede, lento). Use no início de cada sessão.",
+      {"properties": {"check_updates": {"type": "boolean",
+        "description": "incluir pip list --outdated (lento, usa rede)"}}, "required": []},
+      risk="read", summary=lambda a: "saúde do ambiente")
+def env_health(ctx: ToolContext, check_updates: bool = False) -> str:
+    linhas = ["[STATUS DE ATUALIZAÇÃO & AMBIENTE]"]
+    ram = resources.mem_available_mb()
+    piso = resources.min_ram_mb()
+    if ram is not None:
+        marca = "⚠" if ram < piso else "✓"
+        linhas.append(f"{marca} RAM disponível: {ram} MB (piso p/ ferramentas pesadas: {piso} MB)")
+    try:
+        disco = shutil.disk_usage(str(ctx.cwd))
+        linhas.append(f"✓ Disco livre: {disco.free // (1024 ** 3)} GB")
+    except OSError:
+        pass
+    try:
+        p = subprocess.run(["git", "status", "--porcelain", "-b"], cwd=str(ctx.cwd),
+                           capture_output=True, text=True, timeout=10)
+        if p.returncode == 0:
+            out = [l for l in p.stdout.splitlines() if l]
+            branch = out[0].lstrip("# ").strip() if out else "?"
+            sujos = len([l for l in out[1:] if l])
+            linhas.append(f"git: {branch}" + (f" · {sujos} arquivo(s) com mudanças locais" if sujos else " · limpo"))
+    except (OSError, subprocess.TimeoutExpired):
+        pass
+    instaladas, ausentes = [], []
+    for nome in _CRITICAS_KALI:
+        if discovery.which(nome):
+            ver = discovery.probe_version(nome)
+            instaladas.append(f"{nome}{(' ' + ver) if ver else ''}")
+        else:
+            ausentes.append(nome)
+    linhas.append("Ferramentas críticas instaladas: " + (", ".join(instaladas) or "nenhuma"))
+    if ausentes:
+        linhas.append("Ausentes (instalar só com aprovação): " + ", ".join(ausentes))
+    if check_updates:
+        try:
+            p = subprocess.run([sys.executable, "-m", "pip", "list", "--outdated"],
+                               capture_output=True, text=True, timeout=90)
+            linhas += ["", "Pacotes Python desatualizados:",
+                       (p.stdout.strip()[-1200:] or "(nenhum)")]
+        except subprocess.TimeoutExpired:
+            linhas.append("pip list --outdated: TIMEOUT (pule ou rode manualmente).")
+    return "\n".join(linhas)
+
+
+# --------------------------------------------------------------- sessão de bounty
+@tool("bounty_status",
+      "Resumo da sessão de bug bounty: programa, alvos registrados (vivos), requisições por "
+      "host, varreduras executadas e achados por severidade. Use para decidir a próxima fase "
+      "e evitar repetir superfície já coberta.",
+      {"properties": {}}, risk="read", summary=lambda a: "status da sessão de bounty")
+def bounty_status(ctx: ToolContext) -> str:
+    if ctx.bounty is None:
+        return "sessão de bounty indisponível neste contexto."
+    return ctx.bounty.summary()
+
+
+@tool("bounty_save_finding",
+      "Registra um achado CONFIRMADO (com evidência request/response REAL capturada das "
+      "ferramentas) na sessão de bounty. Depois, make_report com incluir_achados=true monta "
+      "a tabela final pronta para submissão. severidade: baixa|media|alta|critica.",
+      {"properties": {
+          "titulo": {"type": "string"}, "ativo": {"type": "string"},
+          "classe": {"type": "string", "description": "classe/CWE, ex.: CWE-639 IDOR"},
+          "severidade": {"type": "string", "description": "baixa|media|alta|critica"},
+          "evidencia_request": {"type": "string", "description": "requisição HTTP bruta sanitizada"},
+          "evidencia_response": {"type": "string", "description": "resposta que comprova a anomalia"},
+          "hipotese": {"type": "string"}}, "required": ["titulo", "ativo"]},
+      risk="read", summary=lambda a: a.get("titulo", "")[:60])
+def bounty_save_finding(ctx: ToolContext, titulo: str, ativo: str = "", classe: str = "",
+                        severidade: str = "media", evidencia_request: str = "",
+                        evidencia_response: str = "", hipotese: str = "") -> str:
+    if ctx.bounty is None:
+        return "sessão de bounty indisponível neste contexto."
+    fid = ctx.bounty.add_finding(titulo=titulo, ativo=ativo, classe=classe, severidade=severidade,
+                                 evidencia_request=evidencia_request,
+                                 evidencia_response=evidencia_response, hipotese=hipotese)
+    if ativo:
+        ctx.bounty.record_target(ativo)
+    return (f"Achado {fid} registrado (severidade {severidade}). Continue a caça; ao final, "
+            "gere o relatório com make_report(incluir_achados=true).")
+
+
+@tool("safe_recipe",
+      "Receitas de argumentos SEGUROS por fase (recon, enumeracao, varredura, validacao), com "
+      "flags de contenção (-t/-rate/-c/-rl, threads baixas) para hardware de até 4 GB. Use "
+      "antes de montar os argumentos de run_security_tool.",
+      {"properties": {"fase": {"type": "string"}}, "required": ["fase"]},
+      risk="read", summary=lambda a: a.get("fase", ""))
+def safe_recipe(ctx: ToolContext, fase: str) -> str:
+    key = (fase or "").lower().strip()
+    rec = catalog.SAFE_RECIPES.get(key)
+    if not rec:
+        return "fase inválida. Opções: " + ", ".join(catalog.SAFE_RECIPES)
+    return json.dumps(rec, ensure_ascii=False, indent=2)
 
 
 # --------------------------------------------------------------- SOC (defensivo)
@@ -169,17 +329,43 @@ def forensics_memory(ctx: ToolContext, path: str, plugin: str = "windows.pslist"
           "passos": {"type": "array", "items": {"type": "string"}},
           "poc": {"type": "string"}, "impacto": {"type": "string"},
           "remediacao": {"type": "string"},
-          "referencias": {"type": "array", "items": {"type": "string"}}},
+          "referencias": {"type": "array", "items": {"type": "string"}},
+          "incluir_achados": {"type": "boolean", "description":
+              "anexa a tabela de achados e evidências registrados via bounty_save_finding"}},
        "required": ["titulo"]}, risk="read", summary=lambda a: a.get("titulo", "")[:60])
 def make_report(ctx: ToolContext, titulo: str, programa: str = "", severidade: str = "media",
                 cwe: str = "", resumo: str = "", ativos: list | None = None,
                 passos: list | None = None, poc: str = "", impacto: str = "",
-                remediacao: str = "", referencias: list | None = None) -> str:
+                remediacao: str = "", referencias: list | None = None,
+                incluir_achados: bool = False) -> str:
     case = report.new_case(titulo)
     path = report.write_report(case, titulo=titulo, programa=programa, severidade=severidade,
                                cwe=cwe, resumo=resumo, ativos=ativos, passos=passos, poc=poc,
                                impacto=impacto, remediacao=remediacao, referencias=referencias)
-    return f"Relatório criado em: {path}\nCaso: {case}"
+    extra = ""
+    if incluir_achados and ctx.bounty is not None and ctx.bounty.data.get("achados"):
+        _append_findings_table(path, ctx.bounty)
+        extra = f"\nTabela de achados da sessão anexada ({len(ctx.bounty.data['achados'])} achados)."
+    return f"Relatório criado em: {path}\nCaso: {case}" + extra
+
+
+def _append_findings_table(path: str, bounty) -> None:
+    linhas = ["", "## Tabela de achados da sessão", "",
+              "| ID | Severidade | Classe/CWE | Ativo | Título |", "|---|---|---|---|---|"]
+    for a in bounty.data["achados"]:
+        linhas.append(f"| {a['id']} | {a['severidade']} | {a.get('classe') or '-'} | "
+                      f"{a.get('ativo') or '-'} | {a['titulo']} |")
+    linhas += ["", "### Evidências (requisição/resposta reais)"]
+    for a in bounty.data["achados"]:
+        linhas.append(f"\n**[{a['id']}] {a['titulo']}** ({a['severidade']}) — {a.get('ativo') or '?'}")
+        if a.get("hipotese"):
+            linhas.append(f"- Hipótese: {a['hipotese']}")
+        if a.get("evidencia_request"):
+            linhas.append(f"\n```\nREQUEST\n{a['evidencia_request'][:1500]}\n```")
+        if a.get("evidencia_response"):
+            linhas.append(f"\n```\nRESPONSE\n{a['evidencia_response'][:1500]}\n```")
+    with Path(path).open("a", encoding="utf-8") as fh:
+        fh.write("\n".join(linhas) + "\n")
 
 
 @tool("set_specialization",

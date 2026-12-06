@@ -85,11 +85,14 @@ def test_agent_tool_loop(tmp_path, server):
     ]
     agent = make_agent(tmp_path, server)
     out = agent.run("crie um hello world")
-    # RC1: o modelo não tem acesso a execução ou escrita arbitrária.
-    assert not (tmp_path / "hello.py").exists()
-    assert agent.task_state == "incompleta"
-    assert len(FakeGroq.seen) == 1
-    assert "tools" not in FakeGroq.seen[0]
+    # Loop agêntico restaurado: escreve, executa e entrega o resultado real.
+    assert (tmp_path / "hello.py").exists()
+    tools_msgs = [m for m in agent.messages if m.get("role") == "tool"]
+    assert any("oi" in m["content"] for m in tools_msgs)      # saída REAL do python3
+    assert "Pronto" in out
+    assert agent.task_state == "concluída"
+    assert len(FakeGroq.seen) == 3                             # 3 voltas do loop
+    assert FakeGroq.seen[0].get("tools")
 
 
 def test_plan_mode_is_read_only(tmp_path, server):
@@ -103,7 +106,11 @@ def test_plan_mode_is_read_only(tmp_path, server):
     agent = make_agent(tmp_path, server, mode="plan")
     agent.run("planeje")
     assert not (tmp_path / "x.txt").exists()
-    assert "tools" not in FakeGroq.seen[0]
+    # o modelo RECEBE schemas mesmo em plan (precisa deles para planejar),
+    # mas a execução é negada pela porta de permissões:
+    tools_msgs = [m for m in agent.messages if m.get("role") == "tool"]
+    assert any("NEGOU" in m["content"] and "PLAN" in m["content"] for m in tools_msgs)
+    assert FakeGroq.seen[0].get("tools")  # inventário visível ao modelo
 
 
 def test_scope(tmp_path):

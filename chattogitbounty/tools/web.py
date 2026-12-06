@@ -87,6 +87,11 @@ def http_request(ctx: ToolContext, url: str, method: str = "GET", headers: dict 
     if not ok:
         return (f"BLOQUEADO pelo escopo: {why}. Peça ao usuário para adicionar o alvo com "
                 f"/scope add <host> se ele tiver autorização do programa.")
+    if ctx.bounty is not None:
+        permitido, por_que = ctx.bounty.record_request(method, url)
+        if not permitido:
+            return f"REPETIDA (dedupe da sessão): {por_que}"
+        ctx.bounty.record_target(url)
     ctx.scope.throttle()
     try:
         r = requests.request(method.upper(), url, headers={"User-Agent": UA, **(headers or {})},

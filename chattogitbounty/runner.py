@@ -12,7 +12,7 @@ import subprocess
 import time
 from dataclasses import dataclass
 
-from . import audit, catalog, discovery, scope as scopemod
+from . import audit, catalog, discovery, resources, scope as scopemod
 from .tools.shell import is_dangerous
 
 # risco mínimo liberado por modo (quais níveis cada modo autoriza)
@@ -64,58 +64,84 @@ def _limits():
         pass
 
 
-def run_tool(name: str, args: list[str] | None = None, *, mode: str = "ask",
-             scope=None, target: str = "", timeout: int = 180, confirm=None,
-             allow_root: bool = False) -> RunResult:
+def precheck_tool(name: str, args: list[str] | None = None, *, mode: str = "ask",
+                  scope=None, target: str = "", timeout: int = 180, confirm=None,
+                  allow_root: bool = False, min_ram_mb: int | None = None):
+    """Validações (catálogo, instalação, modo, escopo, root, RAM) SEM executar.
+
+    Retorna (spec, path, cmd, blocked) — blocked é RunResult quando há bloqueio,
+    None quando pode executar. Usado por run_tool e por varreduras longas em
+    segundo plano (que validam antes de despachar).
+    """
     args = [str(a) for a in (args or [])]
     spec = catalog.get(name)
     if not spec:
-        return RunResult(False, name, name, blocked="ferramenta fora do catálogo; "
-                         "peça para registrá-la ou use run_command com cuidado.")
+        return None, None, name, RunResult(False, name, name, blocked="ferramenta fora do catálogo; "
+                                           "peça para registrá-la ou use run_command com cuidado.")
     path = discovery.which(name)
     if not path:
         pkg = spec.install or name
-        return RunResult(False, name, name,
-                         blocked=f"'{name}' não está instalada. Instale com aprovação: "
-                                 f"sudo apt-get install -y {pkg}  (ou use /tools).")
+        return spec, None, name, RunResult(False, name, name,
+                                           blocked=f"'{name}' não está instalada. Instale com aprovação: "
+                                                   f"sudo apt-get install -y {pkg}  (ou use /tools).")
 
     cmd = " ".join([name, *args])
 
     # 1) modo permite este nível de risco?
     allowed = _RISK_BY_MODE.get(mode, {"read"})
     if spec.risk not in allowed:
-        return RunResult(False, name, cmd,
-                         blocked=f"modo {mode.upper()} não executa ações de nível '{spec.risk}'. "
-                                 f"Troque para ASK/AUTO/LAB conforme a autorização.")
+        return spec, path, cmd, RunResult(False, name, cmd,
+                                          blocked=f"modo {mode.upper()} não executa ações de nível '{spec.risk}'. "
+                                                  f"Troque para ASK/AUTO/LAB conforme a autorização.")
 
     # 2) escopo, para ferramentas que tocam um alvo de rede
     if spec.needs_scope:
         if not target:
-            return RunResult(False, name, cmd,
-                             blocked="esta ferramenta precisa de um alvo; informe o host/URL "
-                                     "e confirme que ele está autorizado.")
+            return spec, path, cmd, RunResult(False, name, cmd,
+                                              blocked="esta ferramenta precisa de um alvo; informe o host/URL "
+                                                      "e confirme que ele está autorizado.")
         if mode == "lab":
             if not scopemod.is_private(target):
-                return RunResult(False, name, cmd,
-                                 blocked=f"modo LAB só aceita alvos privados/isolados; '{target}' não é.")
+                return spec, path, cmd, RunResult(False, name, cmd,
+                                                  blocked=f"modo LAB só aceita alvos privados/isolados; '{target}' não é.")
         elif scope is not None:
             ok, why = scope.check(target)
             if not ok:
-                return RunResult(False, name, cmd,
-                                 blocked=f"alvo fora do escopo: {why}. Adicione com /scope add se "
-                                         "houver autorização do programa.")
+                return spec, path, cmd, RunResult(False, name, cmd,
+                                                  blocked=f"alvo fora do escopo: {why}. Adicione com /scope add se "
+                                                          "houver autorização do programa.")
 
     # 3) nunca rodar ação ativa como root sem autorização explícita
     if spec.risk in ("local", "active", "intrusive") and not allow_root:
         try:
             if hasattr(os, "geteuid") and os.geteuid() == 0:
-                return RunResult(False, name, cmd,
-                                 blocked="recusei rodar como root. Rode como usuária comum (ou use "
-                                         "sudo só na ferramenta específica, com aprovação).")
+                return spec, path, cmd, RunResult(False, name, cmd,
+                                                  blocked="recusei rodar como root. Rode como usuária comum (ou use "
+                                                          "sudo só na ferramenta específica, com aprovação).")
         except Exception:  # noqa: BLE001
             pass
 
-    # 4) comando perigoso sempre pede confirmação
+    # 4) guarda de recursos ANTES de pedir confirmação: nada de interromper
+    #    a pessoa para uma ação que será bloqueada por falta de RAM.
+    ok_ram, why_ram = resources.ram_guard(min_ram_mb)
+    if not ok_ram:
+        audit.log("run.ram_blocked", {"tool": name, "cmd": cmd})
+        return spec, path, cmd, RunResult(False, name, cmd, blocked=why_ram)
+
+    return spec, path, cmd, None
+
+
+def run_tool(name: str, args: list[str] | None = None, *, mode: str = "ask",
+             scope=None, target: str = "", timeout: int = 180, confirm=None,
+             allow_root: bool = False, min_ram_mb: int | None = None) -> RunResult:
+    spec, path, cmd, blocked = precheck_tool(name, args, mode=mode, scope=scope, target=target,
+                                             timeout=timeout, confirm=confirm, allow_root=allow_root,
+                                             min_ram_mb=min_ram_mb)
+    if blocked is not None:
+        return blocked
+    args = [str(a) for a in (args or [])]
+
+    # 5) comando perigoso sempre pede confirmação
     danger = is_dangerous(cmd)
     need_confirm = danger or spec.risk in _CONFIRM.get(mode, set())
     if need_confirm:
@@ -127,7 +153,13 @@ def run_tool(name: str, args: list[str] | None = None, *, mode: str = "ask",
             audit.log("run.denied", {"tool": name, "cmd": cmd, "mode": mode, "target": target})
             return RunResult(False, name, cmd, blocked="a usuária não aprovou a execução.")
 
-    # 5) executa de verdade, com timeout e limites
+    # 6) slot sequencial: 1 ferramenta pesada por vez (modo ultra-leve)
+    if not resources.try_acquire_slot():
+        return RunResult(False, name, cmd,
+                         blocked="outra ferramenta ainda está em execução (execução sequencial, "
+                                 "1 por vez). Aguarde a conclusão ou consulte check_background.")
+
+    # 7) executa de verdade, com timeout e limites
     timeout = max(5, min(int(timeout or 180), 1800))
     audit.log("run.exec", {"tool": name, "cmd": cmd, "mode": mode, "target": target, "risk": spec.risk})
     t0 = time.time()
@@ -146,6 +178,8 @@ def run_tool(name: str, args: list[str] | None = None, *, mode: str = "ask",
                          f"TIMEOUT após {timeout}s — rode em segundo plano ou reduza o alvo.")
     except (OSError, ValueError) as e:
         return RunResult(False, name, cmd, 1, time.time() - t0, f"ERRO ao executar: {e}")
+    finally:
+        resources.release_slot()
 
 
 def install_tool(name: str, *, confirm=None, allow: bool = False) -> str:

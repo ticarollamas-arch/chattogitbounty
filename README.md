@@ -50,6 +50,31 @@ Se a conta não existir: `/addkey nvidia#1` (digite a chave no prompt oculto, nu
 - `/report`: lista relatórios existentes; o módulo legado gera Markdown. Não há validação automática de CVSS ou achados nesta RC.
 - `/keys`, `/addkey`, `/removekey`, `/enablekey`, `/disablekey`, `/provider`, `/models`, `/model`, `/health`, `/api-status`, `/budget`, `/diagnose`, `/version`, `/help`, `/exit`.
 
+## Operação de bug bounty (loop agêntico restaurado)
+
+Nesta 3.1 o modelo volta a operar de verdade: recebe o inventário de ferramentas,
+executa chamadas no loop e entrega evidência — com escopo, rate limit, confirmação
+e auditoria intactos.
+
+```bash
+ctgb --auto
+# na CLI:
+/agent bugbounty                      # especialização + metodologia
+/scope program "Programa X"           # e /scope add <domínio> por alvo autorizado
+# fluxo autônomo: env_health → check_scope → recon → enumeração → PoC → relatório
+```
+
+Ferramentas do fluxo: `check_scope` · `run_security_tool` (escopo/timeout/root/
+confirmação aplicados; >300s vai para segundo plano) · `http_request` (escopo +
+rate limit + dedupe) · `env_health` · `bounty_status` · `bounty_save_finding` ·
+`safe_recipe` · `make_report` (incluir_achados=true monta a tabela final).
+
+Recursos ≤ 4 GB RAM / NetHunter/Termux: execução sequencial (1 ferramenta pesada
+por vez), piso de RAM (`Config.min_ram_mb`, env `CTGB_MIN_RAM_MB`, padrão 450 MB)
+bloqueia ferramenta pesada antes de executar, RLIMIT_AS de 1,5 GB por subprocesso,
+saídas longas truncadas. Estado da sessão em `.ctgb/bounty.json`; escopo em
+`.ctgb/scope.json` (importe com `/scope-import examples/scope.json`).
+
 ## Testes
 
 ```bash

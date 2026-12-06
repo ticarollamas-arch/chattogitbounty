@@ -44,6 +44,7 @@ class Config:
     max_steps: int = 40
     compact_at_tokens: int = 30000
     tool_output_limit: int = 14000
+    min_ram_mb: int = 450              # piso de RAM p/ ferramentas pesadas (guarda de recursos)
     allow_install: bool = False        # pode instalar ferramentas ausentes (sempre pede antes)
     git_name: str = ""
     git_email: str = ""
@@ -131,6 +132,11 @@ class Config:
                                            os.environ.get("GH_TOKEN", self.github_token))
         if os.environ.get("CTGB_PROVIDER") in PROVIDER_META:
             self.active_provider = os.environ["CTGB_PROVIDER"]
+        if os.environ.get("CTGB_MIN_RAM_MB"):
+            try:
+                self.min_ram_mb = max(0, int(os.environ["CTGB_MIN_RAM_MB"]))
+            except ValueError:
+                pass
 
     def save(self) -> None:
         APP_DIR.mkdir(parents=True, exist_ok=True)

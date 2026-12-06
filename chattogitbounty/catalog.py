@@ -235,3 +235,32 @@ def by_category() -> dict[str, list[ToolSpec]]:
 
 def for_category(cat: str) -> list[ToolSpec]:
     return sorted((t for t in REGISTRY.values() if t.category == cat), key=lambda s: s.name)
+
+
+# Receitas seguras por fase: argumentos contidos (threads/rate limit baixos) que o
+# agente usa como ponto de partida em run_security_tool — evita rajadas e erro de
+# sintaxe. Consulte com a ferramenta safe_recipe(fase).
+SAFE_RECIPES = {
+    "recon": [
+        {"tool": "subfinder", "args": ["-d", "<dominio>", "-all", "-silent"]},
+        {"tool": "amass", "args": ["enum", "-passive", "-d", "<dominio>"]},
+        {"tool": "httpx", "args": ["-l", "subs.txt", "-silent", "-title", "-tech-detect", "-rate-limit", "15"]},
+        {"tool": "whatweb", "args": ["-q", "--no-errors", "<alvo>"]},
+        {"tool": "waybackurls", "args": ["<dominio>"]},
+    ],
+    "enumeracao": [
+        {"tool": "ffuf", "args": ["-u", "<alvo>/FUZZ", "-w", "/usr/share/seclists/discovery/web-content/common.txt",
+                                  "-t", "10", "-rate", "20", "-mc", "200,301,403"]},
+        {"tool": "arjun", "args": ["-u", "<alvo>", "-t", "2"]},
+        {"tool": "dnsx", "args": ["-l", "subs.txt", "-silent"]},
+    ],
+    "varredura": [
+        {"tool": "nuclei", "args": ["-l", "vivos.txt", "-severity", "high,critical", "-c", "10", "-rl", "15", "-silent"]},
+        {"tool": "nmap", "args": ["-sV", "-sC", "-T3", "--max-parallelism", "10", "<alvo>"]},
+        {"tool": "nikto", "args": ["-h", "<alvo>", "-Tuning", "1,2,3,5,7b"]},
+    ],
+    "validacao": [
+        {"tool": "sqlmap", "args": ["-u", "<url-com-parametro>", "--batch", "--threads=2", "--level=1", "--risk=1"]},
+        {"tool": "httpx", "args": ["-u", "<alvo>", "-status-code", "-content-length", "-rate-limit", "10"]},
+    ],
+}

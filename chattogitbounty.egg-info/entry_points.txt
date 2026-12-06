@@ -1,0 +1,4 @@
+[console_scripts]
+chattogitbounty = chattogitbounty.cli:main
+chattogitbouty = chattogitbounty.cli:main
+ctgb = chattogitbounty.cli:main

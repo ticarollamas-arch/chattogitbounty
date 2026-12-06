@@ -1,5 +1,55 @@
 # Changelog
 
+## 3.1.0-dev (2026-12-05) — Sessão de bounty, dedupe e pipeline de achados (R1–R8)
+
+- `bounty.py` (novo, R1): sessão persistente em `.ctgb/bounty.json` — programa,
+  alvos vivos, requisições por host, varreduras e achados. Ferramentas
+  `bounty_status` e `bounty_save_finding`.
+- R2: escopo adicionado no meio da sessão entra no prompt do próximo turno
+  (system_message reconstruído por chamada; coberto por teste).
+- R3: dedupe de segundo nível — 3ª requisição idêntica ao mesmo endpoint e 3ª
+  varredura idêntica (ferramenta+alvo+args) são recusadas com orientação.
+- R4: `make_report(incluir_achados=true)` anexa tabela de achados da sessão
+  (ID, severidade, CWE, ativo, título) + evidências request/response.
+- R5: `SAFE_RECIPES` em `catalog.py` e ferramenta `safe_recipe(fase)` com flags
+  de contenção por fase (recon/enumeracao/varredura/validacao).
+- R6: `run_security_tool` com timeout>300 despacha para segundo plano mantendo
+  TODAS as validações (`runner.precheck_tool`), reserva de slot liberada em
+  `check_background` (conclusão ou kill).
+- R7: `tests/test_bounty.py` com 11 testes (loop + API), 61 verdes no total.
+
+## 3.1.0-dev (2026-12-05) — Loop agêntico + modo ultra-leve (4 GB RAM)
+
+- Prompt orquestrador nativo (`prompts.py`): ética/escopo, PoCs inócuos, triagem,
+  economia extrema de RAM, autocorreção (até 3 tentativas), updates e relatório
+  padrão CWE/CVSS — versão melhorada também standalone em PROMPT_ORQUESTRADOR.md.
+- `resources.py` (novo): monitor de RAM de /proc/meminfo sem dependências, piso
+  configurável (`Config.min_ram_mb`, env `CTGB_MIN_RAM_MB`, padrão 450 MB) e slot
+  de execução sequencial (1 ferramenta pesada por vez).
+- `runner.py`: guarda de RAM ANTES da confirmação; recusa de ferramenta
+  simultânea; slot liberado no finally; `precheck_tool` para background.
+- Ferramenta `env_health` (nova): bloco [STATUS DE ATUALIZAÇÃO & AMBIENTE] com
+  RAM, disco, git, ferramentas críticas do Kali e `pip list --outdated` opcional.
+- `environment_block` injeta a RAM disponível a cada chamada do modelo.
+
+## 3.1.0-dev (2026-12-05) — Loop agêntico restaurado
+
+- O modelo volta a receber o inventário de ferramentas (`all_schemas`) e o loop
+  executa as chamadas reais (`run()` → `_execute_calls`); lista branca de
+  `discover_tools` removida.
+- Prompt de sistema restaurado (SYSTEM_PROMPT + environment_block) com
+  metodologia de bug bounty, escopo, especialização e ferramentas instaladas.
+- Porta de permissões reescrita: risco real do catálogo para
+  `run_security_tool`, `plan`/`soc` somente leitura, confirmação para
+  intrusivas/instalação/shell perigoso, aprovação vale por sessão.
+- Histórico completo vai ao payload (incl. `tool`/`tool_calls`), com redação
+  de segredos mantida.
+- Compactação real de contexto quando o limiar é atingido — a sessão segue
+  em vez de abortar com `ContextTooLarge`.
+- Novos testes ponta a ponta com LLM simulado (`tests/test_agentic.py`);
+  `test_core.py` atualizado ao contrato novo (41/42 verdes; falha restante é
+  de ambiente, pré-existente). Detalhes em DIAGNOSTICO.md e PROMPT_DE_MELHORIA.md.
+
 ## 3.0.0rc1 — 2026-12-05
 - Catálogo NVIDIA NIM; contas numeradas no mapa de configuração e seleção explícita.
 - Configuração e sessões por escrita atômica privada; correção do atributo Config.model inexistente.

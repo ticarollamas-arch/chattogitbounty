@@ -23,6 +23,7 @@ class ToolContext:
     scope: Any
     ask: Callable[[str, str], bool]          # (titulo, detalhe) -> aprovado?
     plan_items: list = field(default_factory=list)
+    bounty: Any = None                       # sessão de bounty persistente (.ctgb/bounty.json)
 
     def resolve(self, p: str) -> Path:
         path = Path(p).expanduser()

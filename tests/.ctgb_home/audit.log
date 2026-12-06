@@ -1,0 +1,4 @@
+{"ts": "2026-12-06T01:12:46", "action": "run.exec", "tool": "file", "cmd": "file /bin/ls", "mode": "ask", "target": "", "risk": "read"}
+{"ts": "2026-12-06T01:12:46", "action": "run.done", "tool": "file", "exit": 0, "dur": 0.0}
+{"ts": "2026-12-06T01:12:46", "action": "run.exec", "tool": "gdb", "cmd": "gdb --version", "mode": "ask", "target": "", "risk": "local"}
+{"ts": "2026-12-06T01:12:46", "action": "run.done", "tool": "gdb", "exit": 0, "dur": 0.0}

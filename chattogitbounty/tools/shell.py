@@ -107,6 +107,10 @@ def check_background(ctx: ToolContext, pid: int, kill: bool = False) -> str:
         except subprocess.TimeoutExpired:
             p.kill()
     status = "rodando" if p.poll() is None else f"encerrado (exit {p.returncode})"
+    if info.get("reserva") and not info.get("reserva_liberada") and p.poll() is not None:
+        from .. import resources
+        resources.bg_done()
+        info["reserva_liberada"] = True
     return f"pid {pid}: {status} · {info['cmd']}\n{_tail(info['log'])}"
 
 
