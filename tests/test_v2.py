@@ -134,8 +134,10 @@ def test_router_fallback():
             yield providers.StreamEvent("text", text="ok")
 
     r = providers.Router([Boom("groq", "k"), Ok("openai", "k")])
-    out = "".join(e.text for e in r.stream_chat([], None))
-    assert out == "ok"
+    with pytest.raises(providers.LLMError):
+        list(r.stream_chat([], None))
+    assert r.set_active("openai")
+    assert "".join(e.text for e in r.stream_chat([], None)) == "ok"
 
 
 # --------------------------------------------------------------- catálogo/discovery
@@ -183,6 +185,9 @@ def test_runner_modo_e_escopo():
 def test_runner_confirmacao(monkeypatch):
     # força não-root para testar o fluxo de confirmação com uma ferramenta local instalada
     monkeypatch.setattr(os, "geteuid", lambda: 1000, raising=False)
+    import subprocess
+    monkeypatch.setattr(discovery, "which", lambda name: "/mock/gdb")
+    monkeypatch.setattr(subprocess, "run", lambda *a, **k: subprocess.CompletedProcess(a, 0, "GNU gdb (mock)", ""))
     chamadas = {"n": 0}
     r = runner.run_tool("gdb", ["--version"], mode="ask",
                         confirm=lambda t, d: (chamadas.__setitem__("n", chamadas["n"] + 1), True)[1])

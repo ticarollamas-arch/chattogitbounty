@@ -13,6 +13,8 @@ from rich.table import Table
 from rich.text import Text
 
 from . import __version__, agents
+import json
+from .config import atomic_json
 from .agent import Agent
 from .banner import PURPLE, PURPLE_L, render_banner
 from .config import APP_DIR, CASES_DIR, MODES, Config, mask
@@ -22,8 +24,7 @@ from .prompts import PROMPT_ENGINEER
 DIM = "#64748B"
 
 HELP = """\
-**Fale em português** — peça recon, scan, análise, defesa, relatório. Ela descobre a \
-ferramenta certa do Kali e executa dentro do modo e do escopo.
+**CyberHuntLab RC1** — análise profissional por API e operações locais explícitas.
 
 | Comando | O que faz |
 |---|---|
@@ -43,7 +44,9 @@ ferramenta certa do Kali e executa dentro do modo e do escopo.
 | `/cd <pasta>` · `/compact` · `/clear` | pasta · compacta contexto · nova conversa |
 | `/sessions` · `/resume [id]` · `/usage` · `/config` · `/banner` · `/exit` | utilidades |
 
-Dicas: `!comando` roda no shell · termine com `\\` para várias linhas · Ctrl+C interrompe.
+Novos: `/keys`, `/addkey`, `/removekey`, `/enablekey`, `/disablekey`, `/health`, `/api-status`, `/diagnose`, `/scope-import`, `/scope-check`, `/tasks`, `/history`, `/budget`, `/version`, `/dfir`, `/appsec`.
+
+Dicas: `/paste` e `/fim` para textos extensos · termine com `\\` para várias linhas · Ctrl+C interrompe.
 """
 
 
@@ -86,7 +89,7 @@ def first_run(cfg: Config, console: Console, force: bool = False) -> None:
         except AuthError:
             console.print(Text("  ✕ chave inválida, tente de novo.", style="red"))
         except Exception as e:  # noqa: BLE001
-            console.print(Text(f"  ! não validei agora ({e}); salvando mesmo assim.", style="yellow"))
+            console.print(Text(f"  ! não validei agora ({type(e).__name__}); salvando mesmo assim.", style="yellow"))
             break
     if not cfg.github_token:
         console.print(Text("\nToken do GitHub (opcional — publicar/editar repositórios). Enter para pular.",
@@ -130,14 +133,14 @@ def make_prompt_session():
     try:
         from prompt_toolkit import PromptSession
         from prompt_toolkit.completion import WordCompleter
-        from prompt_toolkit.history import FileHistory
+        from prompt_toolkit.history import InMemoryHistory
         APP_DIR.mkdir(parents=True, exist_ok=True)
         words = ["/help", "/plan", "/ask", "/auto", "/soc", "/lab", "/agent", "/tools", "/providers",
                  "/provider", "/models", "/model", "/key", "/github-token", "/wireless", "/soc",
                  "/forensics", "/malware", "/scope", "/report", "/status", "/stop", "/cd", "/compact",
                  "/clear", "/sessions", "/resume", "/usage", "/config", "/banner", "/exit"]
         words += [f"/agent {k}" for k in agents.names()]
-        return PromptSession(history=FileHistory(str(APP_DIR / "history.txt")),
+        return PromptSession(history=InMemoryHistory(),
                              completer=WordCompleter(words, sentence=True))
     except Exception:  # noqa: BLE001
         return None
@@ -151,7 +154,73 @@ def handle_command(line: str, agent: Agent, console: Console) -> bool:
 
     if cmd in ("/exit", "/quit", "/sair"):
         return False
-    if cmd == "/help":
+    if cmd == "/version":
+        console.print(Text(__version__))
+    elif cmd in ("/keys", "/providers"):
+        for name, p in cfg.providers.items():
+            recognized = name.split("#", 1)[0] in PROVIDER_META
+            if not p.get("api_key") and cmd == "/keys":
+                continue
+            status = "desativada" if not p.get("enabled", True) else "cadastrada; não validada" if p.get("api_key") else "sem chave"
+            console.print(Text(f"{name}: {status}; {'reconhecida' if recognized else 'desconhecida'}"))
+    elif cmd in ("/addkey", "/removekey", "/enablekey", "/disablekey"):
+        name = arg or cfg.active_provider
+        if cmd == "/addkey" and name.split("#", 1)[0] in PROVIDER_META:
+            key = getpass.getpass("Chave (oculta): ").strip()
+            if not key:
+                return True
+            cfg.providers.setdefault(name, {}).update(api_key=key, enabled=True)
+        elif name in cfg.providers:
+            if cmd == "/removekey":
+                if not agent._confirm("Remover credencial?", name):
+                    return True
+                cfg.providers[name]["api_key"] = ""
+                cfg.providers[name].pop("key", None)
+                cfg.providers[name]["enabled"] = False
+            elif cmd in ("/enablekey", "/disablekey"):
+                cfg.providers[name]["enabled"] = cmd == "/enablekey"
+            else:
+                return True
+        else:
+            console.print(Text("Conta desconhecida.")); return True
+        cfg.save(); agent.refresh_clients()
+        console.print(Text("Configuração salva; conectividade não verificada."))
+    elif cmd in ("/health", "/api-status"):
+        if not agent.client:
+            console.print(Text("Nenhuma conta disponível para uso."))
+        else:
+            try:
+                models = agent.client.list_models()
+                console.print(Text(f"{agent.client.account_id}: catálogo consultado; {len(models)} modelos. Inferência não testada."))
+            except Exception as exc:
+                console.print(Text(f"Consulta falhou: {exc if isinstance(exc, LLMError) else type(exc).__name__}"))
+    elif cmd == "/budget":
+        if arg in ("free", "normal"):
+            if arg == "normal" and not agent._confirm("Permitir API possivelmente paga?", "Consulte os preços da sua conta."):
+                return True
+            cfg.free_only = arg == "free"; cfg.save(); agent.refresh_clients()
+        console.print(Text("FREE ONLY: bloqueado até verificação de gratuidade" if cfg.free_only else "NORMAL: confira preços e cotas da conta escolhida"))
+    elif cmd in ("/dfir", "/appsec"):
+        cfg.mode = cmd[1:]; cfg.save(); console.print(Text(f"Modo {cfg.mode.upper()}"))
+    elif cmd == "/scope-check":
+        ok, why = agent.scope.check(arg); console.print(Text(why, style="green" if ok else "yellow"))
+    elif cmd == "/scope-import":
+        try:
+            data = json.loads(Path(arg).expanduser().read_text("utf-8"))
+            if not isinstance(data, dict) or not isinstance(data.get("in_scope"), list) or any(not isinstance(data.get(k, []), list) or any(not isinstance(x, str) for x in data.get(k, [])) for k in ("in_scope", "out_of_scope")):
+                raise ValueError()
+            if agent._confirm("Importar escopo declarado?", "Revise as regras originais. A importação não comprova autorização."):
+                atomic_json(agent.scope.path, data); agent.scope.load()
+                console.print(Text(agent.scope.summary()))
+        except (OSError, ValueError):
+            console.print(Text("JSON de escopo inválido; original preservado."))
+    elif cmd in ("/tasks", "/history"):
+        for row in agent.list_sessions():
+            console.print(Text(f"{row['id']} | {row['updated']} | {row.get('state', 'não registrado')}"))
+    elif cmd == "/diagnose":
+        console.print(Text(f"Versão: {__version__} | Python: {sys.version.split()[0]} | pacote: {Path(__file__).parent} | conta: {agent.client.account_id if agent.client else 'nenhuma'}"))
+        _status(agent, console)
+    elif cmd == "/help":
         console.print(Markdown(HELP))
     elif cmd in ("/plan", "/ask", "/auto", "/soc", "/lab"):
         cfg.mode = cmd[1:]
@@ -177,23 +246,24 @@ def handle_command(line: str, agent: Agent, console: Console) -> bool:
                 console.print(Text(f"✓ {s.label} · modo {s.mode.upper()}\n{s.desc}", style=PURPLE_L))
     elif cmd == "/tools":
         _show_tools(console, arg)
-    elif cmd == "/providers":
-        _show_providers(cfg, console)
     elif cmd == "/provider":
-        if cfg.active_provider != arg and arg in PROVIDER_META:
+        if arg and arg.split("#", 1)[0] in PROVIDER_META and (arg in cfg.providers or arg in PROVIDER_META):
+            if arg not in cfg.configured_providers():
+                console.print(Text("Conta indisponível ou desativada; escolha uma conta habilitada.")); return True
             cfg.active_provider = arg
             cfg.save()
             agent.refresh_clients()
-            console.print(Text(f"✓ provedor ativo: {PROVIDER_META[arg]['label']}", style="green"))
+            console.print(Text(f"✓ provedor ativo: {arg}", style="green"))
         else:
             console.print(Text("uso: /provider <" + "|".join(PROVIDER_META) + ">", style=DIM))
     elif cmd == "/models":
         _list_models(agent, console)
     elif cmd == "/model":
         if not arg:
-            console.print(Text(f"modelo atual: {cfg.active_model}", style=PURPLE_L))
+            console.print(Text(f"modelo atual: {agent.client.model if agent.client else cfg.active_model}", style=PURPLE_L))
         else:
-            cfg.providers.setdefault(cfg.active_provider, {})["model"] = arg
+            account = agent.client.account_id if agent.client else cfg.active_provider
+            cfg.providers.setdefault(account, {})["model"] = arg
             cfg.save()
             agent.refresh_clients()
             console.print(Text(f"✓ modelo: {arg}", style="green"))
@@ -227,7 +297,10 @@ def handle_command(line: str, agent: Agent, console: Console) -> bool:
     elif cmd == "/banner":
         render_banner(console, cfg.active_model, cfg.mode)
     elif cmd == "/clear":
+        agent.save_session()
         agent.messages.clear()
+        agent.task_state = "pendente"
+        agent.usage = {"prompt": 0, "completion": 0, "requests": 0}
         agent.session_id = Agent(cfg, console, agent.ctx.cwd).session_id
         console.clear()
         render_banner(console, cfg.active_model, cfg.mode, compact=True)
@@ -307,8 +380,8 @@ def _list_models(agent: Agent, console: Console) -> None:
     try:
         models = (agent.client.list_models() if agent.client else [])
     except (LLMError, Exception) as e:  # noqa: BLE001
-        console.print(Text(f"✕ {e}", style="red")); return
-    cur = agent.cfg.active_model
+        console.print(Text(f"✕ {e if isinstance(e, LLMError) else type(e).__name__}", style="red")); return
+    cur = agent.client.model if agent.client else agent.cfg.active_model
     for m in models:
         console.print(Text(f"  {'●' if m == cur else '○'} {m}", style=PURPLE_L if m == cur else DIM))
     if not models:
@@ -317,7 +390,8 @@ def _list_models(agent: Agent, console: Console) -> None:
 
 def _set_key(cfg: Config, console: Console, agent: Agent) -> None:
     name = cfg.active_provider
-    key = getpass.getpass(f"  chave de {PROVIDER_META[name]['label']} ({PROVIDER_META[name]['env']}) › ").strip()
+    base = name.split("#", 1)[0]
+    key = getpass.getpass(f"  chave de {PROVIDER_META[base]['label']} ({PROVIDER_META[base]['env']}) › ").strip()
     if not key:
         return
     cfg.providers.setdefault(name, {})["api_key"] = key
@@ -351,7 +425,7 @@ def _status(agent: Agent, console: Console) -> None:
     u = agent.usage
     console.print(Text(
         f"carga: {load[0]:.2f} · {mem} · disco livre: {du.free // (1024**3)} GB\n"
-        f"IA: {agent.cfg.active_provider}/{agent.cfg.active_model} · modo {agent.cfg.mode} · "
+        f"IA: {agent.client.account_id if agent.client else 'nenhuma'}/{agent.client.model if agent.client else '-'} · modo {agent.cfg.mode} · "
         f"tokens {u['prompt']+u['completion']:,}", style=PURPLE_L))
 
 
@@ -382,6 +456,7 @@ def scope_cmd(arg: str, agent: Agent, console: Console) -> None:
     parts = arg.split(maxsplit=1)
     sub = parts[0].lower() if parts else ""
     val = parts[1].strip() if len(parts) > 1 else ""
+    sc.load()
     if sub in ("add", "out", "rm", "program", "rate", "notes") and not val:
         console.print(Text("uso: /scope add|out|rm|program|rate|notes <valor>", style=DIM)); return
     if sub == "local":
@@ -405,7 +480,9 @@ def scope_cmd(arg: str, agent: Agent, console: Console) -> None:
         sc.data["notes"] = val
     elif sub == "clear":
         sc.data.update({"in_scope": [], "out_of_scope": [], "program": "", "notes": ""})
-    if sub:
+    if sub == "local":
+        sc.load()
+    elif sub in ("add", "out", "rm", "program", "rate", "notes", "clear"):
         sc.save()
     console.print(Text(sc.summary(), style=PURPLE_L))
     if sub == "add":
@@ -415,7 +492,7 @@ def scope_cmd(arg: str, agent: Agent, console: Console) -> None:
 # ---------------------------------------------------------------- main
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(prog="chattogitbounty",
-                                 description="ChatToGitBounty 2.0 — Kali Security Agent.")
+                                 description="CyberHuntLab — ChatToGitBounty 3.0 RC1")
     ap.add_argument("prompt", nargs="*", help="pedido direto (com -p, modo não interativo)")
     ap.add_argument("-p", "--print", action="store_true", help="executa o pedido e sai")
     ap.add_argument("--plan", action="store_true"); ap.add_argument("--auto", action="store_true")
@@ -430,8 +507,11 @@ def main(argv: list[str] | None = None) -> int:
     a = ap.parse_args(argv)
 
     console = build_console()
-    cfg = Config.load()
-    if a.provider in PROVIDER_META:
+    try:
+        cfg = Config.load()
+    except (ValueError, TypeError):
+        console.print(Text("Configuração inválida; arquivo original não foi alterado.", style="red")); return 2
+    if a.provider and a.provider.split("#", 1)[0] in PROVIDER_META:
         cfg.active_provider = a.provider
     if a.model:
         cfg.providers.setdefault(cfg.active_provider, {})["model"] = a.model
@@ -446,12 +526,10 @@ def main(argv: list[str] | None = None) -> int:
 
     if not a.print:
         render_banner(console, cfg.active_model, cfg.mode)
-    if (not cfg.configured_providers()) or a.setup:
-        if not sys.stdin.isatty():
-            console.print(Text("✕ defina uma chave de provedor (ex.: GROQ_API_KEY) no modo não interativo.",
-                               style="red"))
-            return 2
-        first_run(cfg, console, force=a.setup)
+    if a.setup and sys.stdin.isatty():
+        first_run(cfg, console, force=True)
+    elif not cfg.configured_providers():
+        console.print(Text("Nenhuma conta disponível; use /keys e /addkey. Comandos locais continuam disponíveis.", style="yellow"))
 
     agent = Agent(cfg, console, cwd)
     if a.resume:
@@ -460,13 +538,13 @@ def main(argv: list[str] | None = None) -> int:
             console.print(Text(f"✓ sessão {agent.session_id} retomada", style="green"))
 
     initial = " ".join(a.prompt).strip()
-    if not initial and not sys.stdin.isatty():
+    if a.print and not initial and not sys.stdin.isatty():
         initial = sys.stdin.read().strip()
     if a.print:
         if not initial:
             console.print(Text("✕ nenhum pedido informado.", style="red")); return 2
         agent.run(initial)
-        return 0
+        return 0 if agent.task_state == "concluída" else 1
 
     console.print(Text(f"pasta: {agent.ctx.cwd}  ·  /help para comandos  ·  modo {cfg.mode.upper()}",
                        style=DIM))
@@ -483,18 +561,33 @@ def main(argv: list[str] | None = None) -> int:
             break
         if not line:
             continue
+        if line == "/paste":
+            console.print(Text("Cole o texto; /fim envia, /cancel descarta."))
+            lines = []
+            try:
+                while True:
+                    part = input()
+                    if part == "/cancel":
+                        lines = []; break
+                    if part == "/fim":
+                        break
+                    lines.append(part)
+            except (EOFError, KeyboardInterrupt):
+                lines = []
+            if lines:
+                agent.run("\n".join(lines))
+            continue
         if line.startswith("/"):
             try:
                 if not handle_command(line, agent, console):
                     break
             except KeyboardInterrupt:
                 pass
+            except (ValueError, OSError, LLMError) as exc:
+                console.print(Text(f"Comando não concluído: {type(exc).__name__}", style="red"))
             continue
         if line.startswith("!"):
-            from .tools.shell import run_command
-            console.print(Text(run_command(agent.ctx, line[1:]), style=DIM))
-            agent.cwd = agent.ctx.cwd
-            continue
+            console.print(Text("Execução shell arbitrária indisponível nesta versão. Use seu terminal diretamente.")); continue
         console.print()
         agent.run(line)
     console.print(Text("até a próxima, hacker. ⬡", style=PURPLE))

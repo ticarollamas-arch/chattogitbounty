@@ -1,144 +1,64 @@
-<p align="center"><img src="assets/banner.svg" alt="ChatToGitBounty 2.0 — Kali Security Agent" width="100%"></p>
+# CyberHuntLab — ChatToGitBounty 3.0 RC1
 
-<h1 align="center">ChatToGitBounty 2.0 — Kali Security Agent</h1>
+**Professional AI Security Workspace** · Created by Ana Caroline Lamas
 
-<p align="center">
-  <b>Transforme o seu Kali Linux numa estação de cibersegurança controlada por linguagem natural.</b><br>
-  por <b>Ana Caroline Lamas</b> · CyberHuntLab
-</p>
+![CyberHuntLab](assets/banner.png)
 
-<p align="center">
-  <img src="https://img.shields.io/badge/Python-3.10%2B-3776AB?logo=python&logoColor=white" alt="Python 3.10+">
-  <img src="https://img.shields.io/badge/IA-Groq_·_Gemini_·_OpenAI_·_Anthropic_·_DeepSeek_·_OpenRouter-8B5CF6" alt="Multi-provedor">
-  <img src="https://img.shields.io/badge/RAM-4_GB-22D3EE" alt="Leve">
-  <img src="https://img.shields.io/badge/escopo-primeiro-EF4444" alt="Escopo primeiro">
-  <img src="https://img.shields.io/badge/licença-MIT-22D3EE" alt="MIT">
-</p>
+Website: https://cyberhuntlab.com.br · Original: https://github.com/ticarollamas-arch/chattogitbounty
 
----
+## Status da entrega
 
-Você fala em português; ela descobre a ferramenta certa do Kali, valida o escopo e o modo,
-executa, interpreta a saída real e entrega evidência e relatório. Nada de modelo local:
-a inteligência roda por API (seis provedores à escolha), então **cabe num notebook de 4 GB**.
+Esta é uma versão candidata (3.0.0rc1), derivada do ZIP original cujo identificador de revisão é `395b6430cdadc0619c28d1363bcb78d5959464d7`. O ZIP declara 2.0.0, não 2.1. Não é a conclusão integral dos 37 requisitos. Foco: configuração, APIs, persistência, comandos locais, controles e instalação reversível. Não houve publicação remota nem teste com chaves reais.
 
-## ✨ O que mudou na 2.0
+A CLI é um espaço de assistência profissional por API, inventário e diagnóstico locais explícitos, análise de dados fornecidos, administração e relatórios. Não é curso. O modelo não recebe acesso a shell, escrita arbitrária, ferramentas de rede, recuperação de segredos ou publicação automática. A execução direta `!comando` e o fallback automático de API foram desativados nesta candidata; módulos legados permanecem no código como referência de compatibilidade e não foram integralmente auditados. Não os exponha como executores do modelo. Os modos profissionais identificam o contexto; não garantem isolamento físico nem substituem revisão humana.
 
-| | |
-|---|---|
-| 🧠 **Multi-provedor de IA** | Groq, Gemini, OpenAI, Anthropic, DeepSeek e OpenRouter, com **fallback** automático, streaming e compactação de contexto. Sem Ollama, sem GPU, sem baixar modelos. |
-| 🧰 **Integração com o Kali** | Descobre as ferramentas instaladas e versões, lê `--help`/man, escolhe a adequada, aponta dependências ausentes e pede aprovação para instalar. Catálogo **extensível** de 88 ferramentas. |
-| 🛡️ **5 modos** | `PLAN` · `ASK` · `AUTO` · `SOC` (defensivo) · `LAB` (laboratório isolado). |
-| 🎯 **22 especializações** | Red/Blue/Purple, Bug Bounty, Pentest, Wireless, Web, API, Android, Reversa, Malware, Forense, Resposta a incidentes, OSINT, Threat Intel, Netmon, Logs, DevSecOps, Containers, Auditoria de código/infra, Hardening. |
-| 🔒 **Escopo primeiro + auditoria** | Alvo fora do escopo é bloqueado; tudo com timeout, limite de memória, recusa de root e log de auditoria com segredos redigidos. |
-| 📋 **Relatórios técnicos** | Gera caso com evidências e relatório (CVSS, CWE, passos, PoC, impacto, remediação) no padrão HackerOne/Bugcrowd. |
-| 🧪 **Honestidade** | Interpreta a saída real das ferramentas; nunca inventa resultado. |
+## Instalação em Kali/Debian Linux
 
-## 🚀 Instalação (Kali / Debian — resolve o `externally-managed-environment`)
+Requisitos: Python >= 3.10, venv, 256 MiB livres, acesso à instalação de dependências Python; sem GPU, Ollama ou CUDA. Execute a partir da pasta extraída:
 
 ```bash
-unzip chattogitbounty.zip && cd chattogitbounty
-./install.sh
+bash install.sh
+export PATH="$HOME/.local/bin:$PATH"
+ctgb --version
+ctgb
 ```
 
-O `install.sh` cria um **ambiente virtual** em `~/.chattogitbounty/venv` (sem
-`--break-system-packages`) e instala os comandos `ctgb`, `chattogitbounty` e
-`chattogitbouty` em `~/.local/bin`. Se faltar o venv: `sudo apt-get install -y python3-venv`.
+O instalador prepara uma nova venv antes de trocar links, preserva o diretório de dados e cria backup privado de config.json quando existente. A instalação anterior em `~/.chattogitbounty/venv` não é removida. O rollback é da versão do software, não do formato das configurações. Consulte `docs/UPGRADE.md` antes de atualizar.
 
-Na primeira execução ela pede a chave de **um** provedor de IA (as demais você
-adiciona depois com `/providers`). As chaves ficam só no seu PC, em
-`~/.chattogitbounty/config.json` (permissão `600`). Variáveis de ambiente
-(`GROQ_API_KEY`, `GEMINI_API_KEY`, `OPENAI_API_KEY`, `ANTHROPIC_API_KEY`,
-`DEEPSEEK_API_KEY`, `OPENROUTER_API_KEY`, `GITHUB_TOKEN`) têm prioridade.
+## Primeira configuração / diagnóstico
 
-## 🕹️ Uso
+Dentro do CTGB:
+
+```text
+/diagnose
+/keys
+/provider nvidia#1
+/models
+/model IDENTIFICADOR_EXATO_LISTADO
+/health
+```
+
+Se a conta não existir: `/addkey nvidia#1` (digite a chave no prompt oculto, nunca no comando). `/keys` informa cadastro, reconhecimento e habilitação, não prova conectividade. `/health` consulta catálogo da conta selecionada; não testa inferência. NVIDIA não tem modelo padrão inventado. Se a listagem não estiver disponível, consulte o catálogo oficial e selecione o identificador confirmado para sua conta. Não há garantia de cota gratuita ou preço. `/budget free` bloqueia inferência de todas as contas enquanto a gratuidade não estiver verificável. `/budget normal` permite voltar ao modo normal após confirmação; as configurações antigas continuam no modo normal se não possuírem free_only.
+
+## Operação
+
+- `/tools` e `/tools <categoria>`: inventário real conforme catálogo original.
+- `/soc`, `/wireless`, `/forensics <arquivo>`, `/malware <arquivo>`: operações locais legadas iniciadas pela pessoa; não são enviadas automaticamente para o modelo. Use apenas dados e ambientes próprios/autorizados; não são uma sandbox.
+- `/scope`, `/scope-import <arquivo.json>`, `/scope-check <alvo>`: regras declaradas, importação confirmada e verificação informativa; não comprovam autorização.
+- `/paste` seguido por várias linhas e `/fim`: texto inteiro; `/cancel` descarta. Ctrl+C durante inferência interrompe.
+- `/tasks`, `/history`, `/resume <id>`, `/clear`: sessões, histórico e recuperação do contexto conversacional. Não retomam processos interrompidos automaticamente.
+- `/report`: lista relatórios existentes; o módulo legado gera Markdown. Não há validação automática de CVSS ou achados nesta RC.
+- `/keys`, `/addkey`, `/removekey`, `/enablekey`, `/disablekey`, `/provider`, `/models`, `/model`, `/health`, `/api-status`, `/budget`, `/diagnose`, `/version`, `/help`, `/exit`.
+
+## Testes
 
 ```bash
-ctgb                      # abre a conversa
-ctgb --soc                # já em modo defensivo
-ctgb -a bugbounty         # começa na especialização de bug bounty
-ctgb -p "liste as ferramentas de forense instaladas"   # roda e sai
+python -m pip install '.[dev]'
+python -m pytest -o addopts='' -q
 ```
 
-Exemplos em português:
+Use uma venv; não instale no Python de sistema do Kali. Testes locais usam mocks e servidores loopback. Veja `docs/TEST_RESULTS.md`, `docs/BUG_MATRIX.md`, `docs/PROVIDERS.md`, `SECURITY.md` e `CHANGELOG.md`.
 
-- `descubra quais scanners web eu tenho instalados`
-- `faça recon passivo do escopo autorizado e me proponha um plano` (modo `/plan`)
-- `rode um nmap de versão no alvo em escopo e interprete o resultado`
-- `estou sob ataque? faça um panorama defensivo` (modo `/soc`)
-- `faça a triagem estática deste arquivo suspeito sem executá-lo`
-- `gere o relatório do IDOR em /api/orders/{id} no formato da HackerOne`
+## Limites
 
-### Comandos
-
-| Comando | O que faz |
-|---|---|
-| `/plan` `/ask` `/auto` `/soc` `/lab` | troca o modo de permissão |
-| `/agent <área>` | ativa uma especialização (ver [docs/AGENTS.md](docs/AGENTS.md)) |
-| `/tools [categoria]` | ferramentas do catálogo e quais estão instaladas |
-| `/providers` · `/provider <nome>` · `/models` · `/model <nome>` | IA |
-| `/key` · `/github-token` | chaves |
-| `/wireless` · `/soc` | diagnóstico wireless · panorama defensivo |
-| `/forensics <arq>` · `/malware <arq>` | info forense · triagem estática |
-| `/scope …` | escopo autorizado |
-| `/report` · `/status` · `/stop` | relatórios · recursos · interromper |
-| `/cd` `/compact` `/clear` `/sessions` `/resume` `/usage` `/config` `/banner` `/exit` | utilidades |
-
-`!comando` roda no shell · termine a linha com `\` para várias linhas · `Ctrl+C` interrompe.
-
-## 🎯 Bug bounty / pentest: escopo primeiro
-
-```bash
-/scope local
-/scope program "Bugcrowd — exemplo"
-/scope add *.exemplo.com.br
-/scope rate 2
-```
-
-`run_security_tool` só dispara contra hosts em escopo; fora dele, bloqueia. No modo
-`LAB`, só alvos privados/isolados.
-
-## 🧱 Arquitetura
-
-```
-chattogitbounty/
-├── cli.py          REPL, comandos /barra, setup
-├── agent.py        laço LLM ⇄ ferramentas, modos, compactação, sessões
-├── providers.py    Groq/Gemini/OpenAI/Anthropic/DeepSeek/OpenRouter + fallback
-├── config.py       config.json (600), migração da v1, multi-provedor
-├── catalog.py      catálogo extensível de ferramentas (metadados)
-├── discovery.py    descoberta do que está instalado (versão, man/help)
-├── runner.py       execução validada: modo, escopo, timeout, root, auditoria
-├── scope.py        escopo autorizado + alvo privado (LAB)
-├── audit.py        log de auditoria + redação de segredos
-├── agents.py       22 especializações (personas)
-├── soc.py          monitoramento defensivo (read-only)
-├── wireless.py     diagnóstico wireless de redes próprias
-├── forensics.py    forense + triagem estática de malware
-├── report.py       casos e relatórios técnicos
-├── prompts.py      prompt do sistema 2.0
-├── banner.py       banner roxo do CyberHuntLab
-└── tools/          files · shell · web · github · artifacts · planning · security
-```
-
-Detalhes: [docs/AGENTS.md](docs/AGENTS.md) · [docs/TOOLS.md](docs/TOOLS.md) · [docs/SECURITY.md](docs/SECURITY.md).
-
-## 🧪 Testes
-
-```bash
-pip install -e ".[dev]" && pytest -q
-```
-
-`tests/test_v2.py` cobre, sem rede, a config e migração, as conversões e o streaming
-dos provedores (servidor SSE falso), o catálogo, o discovery, o runner
-(modos/escopo/root), o escopo privado, o SOC e o relatório. `tests/test_core.py`
-cobre o laço do agente, o modo plano, o escopo e o ZIP sem segredos.
-
-## ⚠️ Uso ético
-
-Ferramenta para pesquisa de segurança **autorizada**. Teste apenas alvos em escopo de
-programas de bug bounty ou sistemas com permissão por escrito. Wireless: só redes
-próprias. Malware: nunca executado fora do LAB. Veja [docs/SECURITY.md](docs/SECURITY.md).
-
-## 📄 Licença
-
-MIT © 2026 Ana Caroline Lamas · [cyberhuntlab.com.br](https://cyberhuntlab.com.br)
+Não use esta candidata como produto estável ou como executor autônomo. Não houve verificação de todas as APIs, todos os formatos de importação, benchmark de modelos, auditoria completa de dependências, instalação em Kali real, integração GitHub autenticada ou testes de desempenho no hardware de referência. Não há evidências de correções desses itens. Os guias AGENTS.md e TOOLS.md originais são legados e não descrevem as permissões efetivas da RC1; o README e o código da CLI/agent são a referência desta entrega.

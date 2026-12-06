@@ -66,11 +66,18 @@ PROVIDER_META: dict[str, dict] = {
         "env": "OPENROUTER_API_KEY", "keys_url": "https://openrouter.ai/keys",
     },
 }
-PROVIDER_ORDER_DEFAULT = ["groq", "gemini", "openai", "anthropic", "deepseek", "openrouter"]
+PROVIDER_META["nvidia"] = {"kind": "openai", "label": "NVIDIA NIM",
+    "base_url": "https://integrate.api.nvidia.com/v1", "default_model": "",
+    "env": "NVIDIA_API_KEY", "keys_url": "https://build.nvidia.com/"}
+PROVIDER_ORDER_DEFAULT = ["groq", "nvidia", "gemini", "openai", "anthropic", "deepseek", "openrouter"]
 
 
 # ---------------------------------------------------------------------------
 class LLMError(RuntimeError):
+    pass
+
+
+class RequestRejected(LLMError):
     pass
 
 
@@ -164,7 +171,10 @@ def to_gemini(messages: list[dict], tools: list[dict] | None):
                     args = json.loads(fn.get("arguments") or "{}")
                 except json.JSONDecodeError:
                     args = {}
-                parts.append({"functionCall": {"name": fn["name"], "args": args}})
+                part = {"functionCall": {"name": fn["name"], "args": args}}
+                if c.get("gemini_part"):
+                    part = c["gemini_part"]
+                parts.append(part)
             contents.append({"role": "model", "parts": parts})
             continue
         contents.append({"role": "model" if role == "assistant" else "user",
@@ -189,6 +199,7 @@ class Provider:
             raise LLMError(f"provedor desconhecido: {name}")
         meta = PROVIDER_META[name]
         self.name = name
+        self.account_id = name
         self.kind = meta["kind"]
         self.label = meta["label"]
         self.api_key = api_key
@@ -206,9 +217,9 @@ class Provider:
         for attempt in range(self.max_retries + 1):
             try:
                 r = self.session.request(method, url, headers=headers, json=json_body,
-                                         stream=stream, timeout=(15, self.timeout))
+                                         stream=stream, timeout=(15, self.timeout), allow_redirects=False)
             except requests.RequestException as e:
-                last = f"rede: {e}"
+                last = f"rede: {type(e).__name__}"
                 if attempt == self.max_retries:
                     break
                 wait = delay + random.random()
@@ -219,20 +230,22 @@ class Provider:
             if r.status_code == 200:
                 return r
             body = r.text[:4000]
+            r.close()
             if r.status_code in (401, 403):
                 raise AuthError(f"{self.label}: chave inválida ou sem permissão ({r.status_code}).")
             if r.status_code == 400:
                 err = _parse_error(body)
                 low = body.lower()
                 if err.get("code") == "tool_use_failed":
-                    raise ToolUseFailed(err.get("message", "tool_use_failed"), err.get("failed_generation", ""))
+                    raise ToolUseFailed("chamada de ferramenta rejeitada")
                 if "context" in low and ("length" in low or "large" in low or "token" in low):
-                    raise ContextTooLarge(err.get("message", body))
-                raise LLMError(f"{self.label} 400: {err.get('message', body)}")
+                    raise ContextTooLarge("contexto excedido")
+                raise RequestRejected(f"{self.label}: HTTP 400, solicitação rejeitada.")
             if r.status_code in (413,):
-                raise ContextTooLarge(_parse_error(body).get("message", body))
-            if r.status_code in (429, 500, 502, 503, 504):
-                last = f"{r.status_code}: {_parse_error(body).get('message', body)[:160]}"
+                raise ContextTooLarge("HTTP 413: contexto excedido")
+            if r.status_code in (408, 429, 500, 501, 502, 503, 504):
+                last = f"HTTP {r.status_code}"
+                r.close()
                 if attempt == self.max_retries:
                     break
                 ra = r.headers.get("retry-after")
@@ -240,12 +253,14 @@ class Provider:
                     wait = float(ra) if ra else delay
                 except ValueError:
                     wait = delay
-                wait = min(wait, 25) + random.random()
+                if wait > 25:
+                    raise RequestRejected(f"{self.label}: {last}; aguarde Retry-After ({wait:.0f}s).")
+                wait = max(0, wait) + random.random()
                 on_wait and on_wait(wait, last)
                 time.sleep(wait)
                 delay = min(delay * 2, 20)
                 continue
-            raise LLMError(f"{self.label} {r.status_code}: {_parse_error(body).get('message', body)}")
+            raise RequestRejected(f"{self.label}: HTTP {r.status_code}.")
         raise LLMError(f"{self.label}: falhou após {self.max_retries} tentativas ({last}).")
 
     # ---------------------------------------------------- listar modelos
@@ -254,7 +269,7 @@ class Provider:
             r = self._retry("GET", f"{self.base_url}/models", headers=self._h_openai())
             return sorted(m.get("id", "") for m in r.json().get("data", []) if m.get("id"))
         if self.kind == "gemini":
-            r = self._retry("GET", f"{self.base_url}/models?key={self.api_key}", headers={})
+            r = self._retry("GET", f"{self.base_url}/models", headers={"x-goog-api-key": self.api_key})
             return sorted(m.get("name", "").split("/")[-1] for m in r.json().get("models", []))
         if self.kind == "anthropic":
             r = self._retry("GET", f"{self.base_url}/v1/models", headers=self._h_anthropic())
@@ -264,6 +279,8 @@ class Provider:
     # ---------------------------------------------------- streaming unificado
     def stream_chat(self, messages, tools=None, temperature=0.3, max_tokens=4096,
                     on_wait=None) -> Iterator[StreamEvent]:
+        if not self.model:
+            raise RequestRejected("Selecione um modelo listado pela API antes de conversar.")
         if self.kind == "openai":
             yield from self._stream_openai(messages, tools, temperature, max_tokens, on_wait)
         elif self.kind == "gemini":
@@ -290,26 +307,28 @@ class Provider:
         payload = {"model": self.model, "messages": messages, "temperature": temperature,
                    "max_tokens": max_tokens, "stream": True}
         if tools:
-            payload.update(tools=tools, tool_choice="auto", parallel_tool_calls=True)
+            payload.update(tools=tools, tool_choice="auto")
         r = self._retry("POST", f"{self.base_url}/chat/completions", headers=self._h_openai(),
                         json_body=payload, stream=True, on_wait=on_wait)
         calls, finish, usage = {}, "", {}
+        terminal = False
         r.encoding = "utf-8"
         for raw in r.iter_lines(decode_unicode=True):
             if not raw or not raw.startswith("data:"):
                 continue
             data = raw[5:].strip()
             if data == "[DONE]":
+                terminal = True
                 break
             try:
                 chunk = json.loads(data)
             except json.JSONDecodeError:
-                continue
+                raise RequestRejected("Resposta SSE contém JSON inválido.")
             if "error" in chunk:
                 err = chunk["error"] if isinstance(chunk["error"], dict) else {"message": str(chunk["error"])}
                 if err.get("code") == "tool_use_failed":
-                    raise ToolUseFailed(err.get("message", ""), err.get("failed_generation", ""))
-                raise LLMError(err.get("message", "erro no stream"))
+                    raise ToolUseFailed("chamada rejeitada no stream")
+                raise RequestRejected("erro retornado no stream")
             usage = (chunk.get("x_groq") or {}).get("usage") or chunk.get("usage") or usage
             for choice in chunk.get("choices", []):
                 delta = choice.get("delta") or {}
@@ -328,6 +347,9 @@ class Provider:
                     slot["function"]["arguments"] += fn.get("arguments") or ""
                 if choice.get("finish_reason"):
                     finish = choice["finish_reason"]
+        r.close()
+        if not terminal and not finish:
+            raise LLMError("Stream incompleto; resposta não concluída.")
         yield from _emit_tail(calls, usage, finish)
 
     # --------------------------- Gemini ---------------------------
@@ -339,8 +361,8 @@ class Provider:
             payload["systemInstruction"] = sysinstr
         if gtools:
             payload["tools"] = gtools
-        url = f"{self.base_url}/models/{self.model}:streamGenerateContent?alt=sse&key={self.api_key}"
-        r = self._retry("POST", url, headers={"Content-Type": "application/json"},
+        url = f"{self.base_url}/models/{self.model}:streamGenerateContent?alt=sse"
+        r = self._retry("POST", url, headers={"Content-Type": "application/json", "x-goog-api-key": self.api_key},
                         json_body=payload, stream=True, on_wait=on_wait)
         calls, finish, usage, n = {}, "", {}, 0
         r.encoding = "utf-8"
@@ -350,23 +372,27 @@ class Provider:
             try:
                 chunk = json.loads(raw[5:].strip())
             except json.JSONDecodeError:
-                continue
+                raise RequestRejected("Resposta SSE contém JSON inválido.")
             um = chunk.get("usageMetadata") or {}
             if um:
                 usage = {"prompt_tokens": um.get("promptTokenCount", 0),
                          "completion_tokens": um.get("candidatesTokenCount", 0)}
             for cand in chunk.get("candidates", []):
                 for part in (cand.get("content") or {}).get("parts", []):
-                    if "text" in part:
+                    if "text" in part and not part.get("thought"):
                         yield StreamEvent("text", text=part["text"])
                     if "functionCall" in part:
                         fc = part["functionCall"]
                         calls[n] = {"id": f"call_{int(time.time()*1000)}_{n}", "type": "function",
                                     "function": {"name": fc.get("name", ""),
                                                  "arguments": json.dumps(fc.get("args", {}), ensure_ascii=False)}}
+                        calls[n]["gemini_part"] = part
                         n += 1
                 if cand.get("finishReason"):
                     finish = cand["finishReason"]
+        r.close()
+        if not finish:
+            raise LLMError("Stream Gemini incompleto.")
         yield from _emit_tail(calls, usage, finish, already_ids=True)
 
     # --------------------------- Anthropic ---------------------------
@@ -393,7 +419,7 @@ class Provider:
             try:
                 ev = json.loads(raw[5:].strip())
             except json.JSONDecodeError:
-                continue
+                raise RequestRejected("Resposta SSE contém JSON inválido.")
             t = ev.get("type")
             if t == "content_block_start":
                 blk = ev.get("content_block") or {}
@@ -417,7 +443,10 @@ class Provider:
                     usage = {"completion_tokens": u.get("output_tokens", 0),
                              "prompt_tokens": u.get("input_tokens", 0)}
             elif t == "error":
-                raise LLMError((ev.get("error") or {}).get("message", "erro no stream"))
+                raise RequestRejected("erro retornado no stream Anthropic")
+        r.close()
+        if not finish:
+            raise LLMError("Stream Anthropic incompleto.")
         ordered = {i: calls[i] for i in order}
         yield from _emit_tail(ordered, usage, finish, already_ids=True)
 
@@ -457,7 +486,7 @@ class Router:
 
     def set_active(self, name: str) -> bool:
         for p in self.providers:
-            if p.name == name:
+            if p.account_id == name:
                 self.active = p
                 return True
         return False
@@ -465,20 +494,6 @@ class Router:
     def stream_chat(self, messages, tools=None, temperature=0.3, max_tokens=4096, on_wait=None):
         """Tenta o provedor ativo; em erro de servidor/rede, cai para os próximos.
         Erros do próprio modelo (tool_use_failed, contexto) sobem para o agente."""
-        chain = [self.active] + [p for p in self.providers if p is not self.active]
-        errs = []
-        for i, prov in enumerate(chain):
-            try:
-                yield from prov.stream_chat(messages, tools, temperature, max_tokens, on_wait)
-                return
-            except (ToolUseFailed, ContextTooLarge):
-                raise
-            except AuthError as e:
-                errs.append(str(e))
-                continue
-            except LLMError as e:
-                errs.append(str(e))
-                if on_wait and i + 1 < len(chain):
-                    on_wait(0, f"{prov.label} falhou; tentando {chain[i+1].label}")
-                continue
-        raise AllProvidersFailed("todos os provedores falharam — " + " | ".join(errs[-4:]))
+        # Explicit provider selection: never reroute a rejected prompt or incur
+        # unexpected charges on another account. Partial streams are not replayed.
+        yield from self.active.stream_chat(messages, tools, temperature, max_tokens, on_wait)

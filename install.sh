@@ -1,59 +1,50 @@
 #!/usr/bin/env bash
-# Instalador da ChatToGitBounty 2.0 — Kali Security Agent.
-# Usa um ambiente virtual Python para contornar o erro
-# "externally-managed-environment" do Kali/Debian (PEP 668), sem --break-system-packages.
+# Instalação isolada, sem sudo; troca de versão por link atômico.
 set -euo pipefail
-
-AZUL='\033[0;36m'; ROXO='\033[0;35m'; VERDE='\033[0;32m'; AMAR='\033[0;33m'; FIM='\033[0m'
-msg(){ echo -e "${ROXO}⬡${FIM} $*"; }
-ok(){ echo -e "${VERDE}✓${FIM} $*"; }
-avisar(){ echo -e "${AMAR}!${FIM} $*"; }
-
+umask 077
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-VENV="${CTGB_VENV:-$HOME/.chattogitbounty/venv}"
-BIN_DIR="${CTGB_BIN:-$HOME/.local/bin}"
-
-echo -e "${AZUL}ChatToGitBounty 2.0 — Kali Security Agent${FIM}"
-msg "instalando a partir de: $HERE"
-
-# 1) Python 3.10+
-if ! command -v python3 >/dev/null 2>&1; then
-  echo "python3 não encontrado. Instale com: sudo apt-get install -y python3 python3-venv"; exit 1
+ROOT="${CTGB_HOME:-$HOME/.chattogitbounty}"
+BIN="${CTGB_BIN:-$HOME/.local/bin}"
+mkdir -p "$ROOT/releases" "$BIN"
+ROOT="$(cd "$ROOT" && pwd)"
+BIN="$(cd "$BIN" && pwd)"
+CURRENT="$ROOT/current"
+PREVIOUS="$ROOT/previous"
+link_replace() { local tmp="$2.tmp.$$"; ln -s "$1" "$tmp"; mv -Tf "$tmp" "$2"; }
+if [[ "${1:-}" == --rollback ]]; then
+  [[ -L "$PREVIOUS" ]] || { echo 'Sem versão anterior registrada.'; exit 1; }
+  old="$(readlink "$PREVIOUS")"
+  [[ -x "$old/bin/ctgb" ]] || { echo 'Versão anterior inválida.'; exit 1; }
+  "$old/bin/ctgb" --version
+  now="$(readlink "$CURRENT")"
+  link_replace "$old" "$CURRENT"
+  link_replace "$now" "$PREVIOUS"
+  echo 'Rollback concluído (configuração não revertida).'; exit 0
 fi
-PYV="$(python3 -c 'import sys;print("%d.%d"%sys.version_info[:2])')"
-msg "python $PYV"
-
-# 2) módulo venv disponível?
-if ! python3 -c 'import venv' >/dev/null 2>&1; then
-  avisar "módulo venv ausente. Instale com: sudo apt-get install -y python3-venv e rode de novo."
-  exit 1
-fi
-
-# 3) cria/atualiza o ambiente virtual (isola as dependências → sem PEP 668)
-msg "criando ambiente virtual em: $VENV"
-python3 -m venv "$VENV"
-# shellcheck disable=SC1091
-source "$VENV/bin/activate"
-python -m pip install --upgrade pip >/dev/null
-msg "instalando dependências (rich, requests, prompt_toolkit)…"
-pip install "$HERE" >/dev/null
-# extra opcional para PNG do banner (ignora falha)
-pip install "cairosvg>=2.7" >/dev/null 2>&1 || avisar "cairosvg não instalado (PNG do banner é opcional)."
-deactivate
-
-# 4) atalho no PATH do usuário
-mkdir -p "$BIN_DIR"
-for nome in ctgb chattogitbounty chattogitbouty; do
-  ln -sf "$VENV/bin/$nome" "$BIN_DIR/$nome"
+[[ $# == 0 ]] || { echo 'Uso: bash install.sh [--rollback]'; exit 2; }
+python3 -c 'import sys,venv; assert sys.version_info >= (3,10), "Python 3.10+ necessário"'
+if [[ -r /etc/os-release ]]; then grep '^PRETTY_NAME=' /etc/os-release || true; fi
+[[ $(df -Pk "$ROOT" | awk 'NR==2{print $4}') -ge 262144 ]] || { echo 'Menos de 256 MiB livres.'; exit 1; }
+for n in ctgb chattogitbounty chattogitbouty; do
+  [[ ! -e "$BIN/$n" || -L "$BIN/$n" ]] || { echo "Arquivo existente não será sobrescrito: $BIN/$n"; exit 1; }
 done
-ok "comandos instalados em $BIN_DIR: ctgb, chattogitbounty, chattogitbouty"
-
-case ":$PATH:" in
-  *":$BIN_DIR:"*) : ;;
-  *) avisar "adicione ao seu ~/.bashrc:  export PATH=\"$BIN_DIR:\$PATH\"" ;;
-esac
-
-echo
-ok "pronto! rode:  ctgb"
-msg "na 1ª vez ela pede a chave de um provedor de IA (Groq/Gemini/OpenAI/Anthropic/DeepSeek/OpenRouter)."
-msg "nada é baixado como modelo local: tudo roda por API — leve para 4 GB de RAM."
+for l in "$CURRENT" "$PREVIOUS"; do
+  [[ ! -e "$l" || -L "$l" ]] || { echo "Caminho existente não será sobrescrito: $l"; exit 1; }
+done
+STAMP="$(date +%Y%m%d-%H%M%S)-$$"
+if [[ -f "$ROOT/config.json" ]]; then
+  mkdir -p "$ROOT/backups"; chmod 700 "$ROOT/backups"
+  install -m 600 "$ROOT/config.json" "$ROOT/backups/config-$STAMP.json"
+fi
+RELEASE="$ROOT/releases/3.0.0rc1-$STAMP"
+python3 -m venv "$RELEASE"
+"$RELEASE/bin/python" -m pip install --disable-pip-version-check "$HERE"
+"$RELEASE/bin/ctgb" --version | grep -F '3.0.0rc1'
+if [[ -L "$CURRENT" ]]; then
+  link_replace "$(readlink "$CURRENT")" "$PREVIOUS"
+elif [[ -x "$ROOT/venv/bin/ctgb" ]]; then
+  link_replace "$ROOT/venv" "$PREVIOUS"
+fi
+link_replace "$RELEASE" "$CURRENT"
+for n in ctgb chattogitbounty chattogitbouty; do link_replace "$CURRENT/bin/$n" "$BIN/$n"; done
+printf 'Instalado: %s\nExecute: %s/ctgb\nRollback: bash install.sh --rollback\n' "$RELEASE" "$BIN"

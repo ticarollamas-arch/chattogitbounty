@@ -19,7 +19,7 @@ import time
 from pathlib import Path
 from urllib.parse import urlparse
 
-from .config import GLOBAL_SCOPE_FILE
+from .config import GLOBAL_SCOPE_FILE, atomic_json
 
 
 def _host_of(target: str) -> str:
@@ -54,15 +54,20 @@ class Scope:
         self.load()
 
     def load(self) -> None:
+        self.data = {"program": "", "in_scope": [], "out_of_scope": [], "rate_limit_per_sec": 2, "notes": ""}
         if self.path.exists():
+            self._loaded_from_disk = True
             try:
-                self.data.update(json.loads(self.path.read_text("utf-8")))
-            except (OSError, json.JSONDecodeError):
-                pass
+                obj = json.loads(self.path.read_text("utf-8"))
+                if not isinstance(obj, dict) or any(not isinstance(obj.get(k, []), list) or any(not isinstance(v, str) for v in obj.get(k, [])) for k in ("in_scope", "out_of_scope")):
+                    raise ValueError("escopo inválido")
+                self.data.update(obj)
+            except (OSError, ValueError):
+                self.data["notes"] = "Escopo inválido ou ilegível; autorização não presumida."
 
     def save(self) -> None:
-        self.path.parent.mkdir(parents=True, exist_ok=True)
-        self.path.write_text(json.dumps(self.data, indent=2, ensure_ascii=False), "utf-8")
+        atomic_json(self.path, self.data)
+        self._loaded_from_disk = True
 
     @property
     def defined(self) -> bool:
@@ -83,6 +88,8 @@ class Scope:
         return fnmatch.fnmatch(host, pattern)
 
     def check(self, target: str) -> tuple[bool, str]:
+        if hasattr(self, "path") and (self.path.exists() or getattr(self, "_loaded_from_disk", False)):
+            self.load()
         host = _host_of(target)
         if not host:
             return False, "alvo sem host válido"

@@ -85,15 +85,11 @@ def test_agent_tool_loop(tmp_path, server):
     ]
     agent = make_agent(tmp_path, server)
     out = agent.run("crie um hello world")
-    assert (tmp_path / "hello.py").read_text() == "print('oi')\n"
-    assert "Pronto" in out
-    tool_msgs = [m for m in agent.messages if m["role"] == "tool"]
-    assert "oi" in tool_msgs[1]["content"] and "[exit 0" in tool_msgs[1]["content"]
-    # A 3ª requisição precisa carregar os resultados das ferramentas
-    last = FakeGroq.seen[-1]["messages"]
-    assert last[0]["role"] == "system" and "ChatToGitBounty" in last[0]["content"]
-    assert sum(1 for m in last if m["role"] == "tool") == 2
-    assert FakeGroq.seen[0]["tools"], "ferramentas devem ser enviadas"
+    # RC1: o modelo não tem acesso a execução ou escrita arbitrária.
+    assert not (tmp_path / "hello.py").exists()
+    assert agent.task_state == "incompleta"
+    assert len(FakeGroq.seen) == 1
+    assert "tools" not in FakeGroq.seen[0]
 
 
 def test_plan_mode_is_read_only(tmp_path, server):
@@ -107,8 +103,7 @@ def test_plan_mode_is_read_only(tmp_path, server):
     agent = make_agent(tmp_path, server, mode="plan")
     agent.run("planeje")
     assert not (tmp_path / "x.txt").exists()
-    names = {t["function"]["name"] for t in FakeGroq.seen[0]["tools"]}
-    assert "write_file" not in names and "read_file" in names
+    assert "tools" not in FakeGroq.seen[0]
 
 
 def test_scope(tmp_path):
