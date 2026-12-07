@@ -11,7 +11,8 @@ import time
 from dataclasses import asdict, dataclass, field
 from datetime import datetime
 
-from . import codeanalysis, deps as deps_mod, patch as patch_mod
+from . import codeanalysis, corpus as corpus_mod
+from . import deps as deps_mod, patch as patch_mod
 from .control import (Budget, Cancelled, ExecutionController, ExecutionStopped,
                       NoProgress, StageTimeout)
 from .evidence import Finding, correlate, coverage, refute
@@ -55,6 +56,10 @@ class StageResult:
         return asdict(self)
 
 
+def _alvo_do_achado(finding) -> str:
+    return getattr(finding, "file", "") or getattr(finding, "component", "") or "desconhecido"
+
+
 class Investigation:
     """Uma investigação vinculada a uma sessão. Nada aqui é global."""
 
@@ -68,6 +73,7 @@ class Investigation:
         self._analysis: dict | None = None
         self._deps: dict | None = None
         self._patch: dict | None = None
+        self._corpus = None
 
     # ------------------------------------------------------------ preparação
     def prepare(self) -> list[dict]:
@@ -83,7 +89,70 @@ class Investigation:
         return plan
 
     # ------------------------------------------------------------ execução
+    def _target_drift(self) -> dict | None:
+        """Deriva do alvo local desde a criação da sessão (fingerprint)."""
+        from .targets import inventory_fingerprint
+
+        alvo = self.session.data.get("target") or {}
+        registrado = alvo.get("fingerprint") or ""
+        if not registrado or self.target.kind != KIND_LOCAL or not self.target.path:
+            return None
+        atual = inventory_fingerprint(self.target)
+        if atual and atual != registrado:
+            return {"recorded": registrado, "current": atual,
+                    "at": datetime.now().isoformat(timespec="seconds")}
+        return None
+
+    def refresh_target(self, reason: str = "revalidação solicitada pelo operador") -> dict:
+        """Assume o alvo atual como nova base e marca o material anterior como antigo.
+
+        Chamado apenas sob decisão explícita: nada é atualizado automaticamente,
+        porque descobertas antigas não podem ser reapresentadas como atuais.
+        """
+        drift = self._target_drift()
+        if drift is None:
+            return {"changed": False}
+        alvo = self.session.data.setdefault("target", {})
+        alvo.setdefault("drift_history", []).append({**drift, "reason": reason})
+        alvo["fingerprint"] = drift["current"]
+        for achado in self.session.findings:
+            achado["stale"] = {"at": drift["at"], "reason": reason,
+                               "previous_fingerprint": drift["recorded"]}
+        for ev in self.session.evidence:
+            ev["validation_state"] = "desatualizada"
+        self.session.add_evidence(
+            "deriva-do-alvo",
+            {"previous_fingerprint": drift["recorded"],
+             "current_fingerprint": drift["current"], "reason": reason},
+            content="alvo local mudou entre a criação da sessão e a retomada",
+            method="impressão de inventário (nome, tamanho, mtime)")
+        self.session.add_note(f"alvo revalidado: {reason}", kind="target")
+        self.session.log("target.refreshed", drift)
+        self.session.save()
+        return {"changed": True, **drift}
+
     def run(self, max_stages: int | None = None, stop_after: str | None = None) -> dict:
+        if self.session.state in ("concluida", "cancelada"):
+            motivo = ("sessão já concluída: reexecutar produziria atividade sobre um "
+                      "resultado fechado" if self.session.state == "concluida"
+                      else "sessão cancelada não é reexecutável")
+            return {"session_id": self.session.session_id, "state": self.session.state,
+                    "stopped": motivo, "executed": 0,
+                    "findings": len(self.session.findings),
+                    "next_stage": (self.session.next_stage() or {}).get("key", "")}
+        drift = self._target_drift()
+        if drift is not None:
+            motivo = ("o material do alvo mudou desde a criação da sessão "
+                      f"({drift['recorded']} → {drift['current']}): descobertas antigas não "
+                      "valem para o novo estado. Chame refresh_target() para revalidar "
+                      "explicitamente ou abra nova investigação.")
+            self.session.add_note(f"deriva do alvo detectada: {motivo}", kind="target")
+            self.session.save()
+            return {"session_id": self.session.session_id, "state": self.session.state,
+                    "stopped": motivo, "executed": 0,
+                    "findings": len(self.session.findings),
+                    "next_stage": (self.session.next_stage() or {}).get("key", ""),
+                    "target_drift": drift}
         # relatório final gerado durante uma parada é provisório: ao retomar, refaz
         provisorio = self.session.stage("final_report")
         if provisorio.get("stop_reason"):
@@ -229,8 +298,10 @@ class Investigation:
         t0 = time.time()
         self.control.check_deadline()
         if self.target.kind == KIND_LOCAL and self.target.path:
-            self.control.register_action("collect_files", {"root": self.target.path})
-            files, skipped = codeanalysis.collect_files(self.target.path)
+            self.control.register_action("load_corpus", {"root": self.target.path})
+            corpus = self._corpus_data()
+            files = corpus.files
+            skipped = corpus.skipped
             r.did = [f"levantamento de arquivos em {self.target.path}",
                      f"{len(files)} arquivo(s) analisável(is) identificado(s)",
                      f"{len(skipped)} item(ns) fora do escopo de leitura (binário, tamanho ou tipo)"]
@@ -240,7 +311,8 @@ class Investigation:
             if self.target.meta.get("git_head"):
                 r.did.append(f"histórico git disponível: {self.target.meta.get('git_branch', '-')} "
                              f"@ {self.target.meta['git_head'][:12]}")
-            r.metrics = {"files": len(files), "skipped": len(skipped)}
+            r.metrics = {"files": len(files), "skipped": len(skipped),
+                         "languages": corpus.summary().get("languages")}
             r.coverage_gaps = skipped[:10]
             r.evidence = [self.session.add_evidence(
                 "inventario-do-alvo",
@@ -248,7 +320,8 @@ class Investigation:
                  "languages": self.target.meta.get("languages"),
                  "manifests": self.target.meta.get("manifests"),
                  "git": self.target.meta.get("git_head")},
-                content="\n".join(f["rel"] for f in files[:300]))]
+                content="\n".join(f.rel for f in files[:300]),
+                method="leitura única do alvo (corpus da investigação)")]
             r.conclusion = (f"Material local inventariado: {len(files)} arquivo(s) analisável(is). "
                             "Estrutura e regras estáticas podem ser aplicadas.")
             r.advance = True
@@ -270,10 +343,18 @@ class Investigation:
         r.finished = datetime.now().isoformat(timespec="seconds")
         return r
 
+    def _corpus_data(self):
+        """Uma única varredura de arquivos por investigação."""
+        if self._corpus is None:
+            self._corpus = corpus_mod.Corpus.load(self.target.path)
+            self.session.data["corpus"] = self._corpus.summary()
+        return self._corpus
+
     def _analysis_data(self) -> dict:
         if self._analysis is None:
             self.control.register_action("static_analyze", {"root": self.target.path})
-            self._analysis = codeanalysis.analyze(self.target.path)
+            self._analysis = codeanalysis.analyze(self.target.path,
+                                                  corpus=self._corpus_data())
             self.session.data["inventory"] = self._analysis["inventory"]
             self.session.data["coverage"] = coverage(self._analysis["inventory"],
                                                      self._analysis["files_read"])
@@ -345,7 +426,8 @@ class Investigation:
                     {"finding_id": entry["id"], "rule": finding.rule,
                      "component": finding.component, "line": finding.line,
                      "state": finding.state, "confidence": finding.confidence},
-                    content=finding.snippet))
+                    content=finding.snippet, finding_id=entry["id"],
+                    method=f"regra estática {finding.rule} sobre {_alvo_do_achado(finding)}"))
         r.findings = novos
         r.did = [f"regras estáticas aplicadas sobre {data['files_read']} arquivo(s)",
                  f"{len(data['rule_hits'])} regra(s) com ocorrência; "
@@ -393,7 +475,15 @@ class Investigation:
         self._deps = deps_mod.analyze(self.target.path)
         novos = []
         for finding in self._deps["findings"]:
-            novos.append(self.session.add_finding(finding)["id"])
+            entry = self.session.add_finding(finding)
+            novos.append(entry["id"])
+            if len(r.evidence) < 40:
+                r.evidence.append(self.session.add_evidence(
+                    f"achado-{entry['id']}-{finding.rule}",
+                    {"finding_id": entry["id"], "rule": finding.rule,
+                     "component": finding.component, "line": finding.line},
+                    content=finding.snippet, finding_id=entry["id"],
+                    method=f"leitura de manifesto: {_alvo_do_achado(finding)}"))
         r.findings = novos
         r.did = [f"manifestos analisados: {', '.join(self._deps['manifests']) or 'nenhum'}",
                  f"{len(self._deps['dependencies'])} dependência(s) declarada(s) inventariada(s)",
@@ -430,7 +520,16 @@ class Investigation:
         self._patch = patch_mod.analyze(self.target.path)
         novos = []
         for finding in self._patch["findings"]:
-            novos.append(self.session.add_finding(finding)["id"])
+            entry = self.session.add_finding(finding)
+            novos.append(entry["id"])
+            if len(r.evidence) < 40:
+                r.evidence.append(self.session.add_evidence(
+                    f"achado-{entry['id']}-{finding.rule}",
+                    {"finding_id": entry["id"], "rule": finding.rule,
+                     "component": finding.component, "line": finding.line,
+                     "commit": getattr(finding, "commit", "")},
+                    content=finding.snippet, finding_id=entry["id"],
+                    method=f"revisão de patch: {_alvo_do_achado(finding)}"))
         r.findings = novos
         r.did = [f"git log analisado: {len(self._patch.get('commits') or [])} commit(s)",
                  f"{len(self._patch.get('sensitive_files') or [])} arquivo(s) sensível(is) alterado(s) recentemente",

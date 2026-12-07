@@ -215,7 +215,7 @@ class IntakeFlow:
     # ------------------------------------------------------------ revisão
     @staticmethod
     def _review_block(target, spec, issues, authorization, methodology, plan) -> str:
-        autorizados = spec.repositories + spec.all_domains() + spec.applications
+        autorizados = spec.repositories + spec.all_domains() + spec.applications + spec.paths
         excluidos = spec.restrictions + spec.prohibited
         linhas = ["", "=" * 68,
                   "REVISÃO DE ESCOPO — NADA FOI EXECUTADO AINDA",

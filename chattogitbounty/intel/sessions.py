@@ -22,6 +22,7 @@ from datetime import datetime
 from pathlib import Path
 
 from ..config import APP_DIR, atomic_json
+from . import contracts
 
 SID_RE = re.compile(r"^CHL-\d{8}-[0-9a-f]{6}$")
 
@@ -119,12 +120,16 @@ class Session:
         if data is not None:
             self.data = data
             return
+        target_doc = target.to_dict() if target is not None else {}
+        if target is not None and target_doc:
+            from .targets import inventory_fingerprint
+            target_doc["fingerprint"] = inventory_fingerprint(target)
         base = {
             "session_id": sid,
             "created": _now(),
             "updated": _now(),
             "state": "rascunho",
-            "target": target.to_dict() if target is not None else {},
+            "target": target_doc,
             "authorization": authorization or {},
             "scope": scope.to_dict() if scope is not None else {},
             "objective": objective,
@@ -137,6 +142,7 @@ class Session:
             "decisions": [],
             "corrections": [],
             "notes": [],
+            "interpretations": [],
             "execution": {"tool_calls": 0, "stage_seconds": {}, "attempts": {},
                           "no_progress_streak": 0, "stop_reason": "", "paused": False,
                           "cancelled": False, "started": "", "finished": ""},
@@ -208,6 +214,7 @@ class Session:
     def save(self) -> None:
         self.ensure_dirs()
         self.data["updated"] = _now()
+        self.data["execution"] = contracts.validate_execution(self.data.get("execution") or {})
         atomic_json(self.dir / "session.json", self.data)
 
     def set_state(self, state: str) -> None:
@@ -237,6 +244,7 @@ class Session:
         entry = decision.to_dict() if hasattr(decision, "to_dict") else dict(decision)
         if operation is not None:
             entry["operation"] = operation.to_dict() if hasattr(operation, "to_dict") else operation
+        entry = contracts.validate_decision(entry)
         self.data.setdefault("decisions", []).append(entry)
         self.save()
 
@@ -252,38 +260,82 @@ class Session:
 
     def add_finding(self, finding) -> dict:
         entry = finding.to_dict() if hasattr(finding, "to_dict") else dict(finding)
-        entry["session_id"] = self.session_id
-        entry["target_id"] = self.data["target"].get("target_id", "")
         if not entry.get("id"):
             entry["id"] = f"F-{self.short}-{len(self.findings) + 1:03d}"
+        chave = tuple(entry.get(k) for k in ("rule", "component", "line", "file"))
+        if all(v not in (None, "") for v in chave[:3]):
+            for existente in self.findings:
+                if tuple(existente.get(k) for k in ("rule", "component", "line", "file")) == chave:
+                    self.log("finding.deduplicated",
+                             {"id": existente.get("id"), "rule": chave[0]})
+                    return existente
+        if any(f.get("id") == entry["id"] for f in self.findings):
+            raise contracts.ContractViolation(f"achado com id duplicado na sessão: {entry['id']}")
+        entry = contracts.validate_finding(
+            entry, session_id=self.session_id,
+            target_id=self.data["target"].get("target_id", ""))
         self.findings.append(entry)
         self.save()
         self.log("finding.added", {"id": entry["id"], "rule": entry.get("rule", ""),
                                    "state": entry.get("state", "")})
         return entry
 
-    def add_evidence(self, label: str, payload: dict, content: str = "") -> str:
-        """Evidência sempre em arquivo próprio dentro do diretório da sessão."""
+    def add_evidence(self, label: str, payload: dict, content: str = "",
+                     finding_id: str = "", method: str = "") -> str:
+        """Evidência sempre em arquivo próprio dentro do diretório da sessão.
+
+        Quando vinculada a um achado, o vínculo é validado antes de gravar: uma
+        evidência não pode apontar para achado inexistente nesta sessão.
+        """
         self.ensure_dirs()
         eid = f"E-{self.short}-{len(self.evidence) + 1:03d}"
         safe = re.sub(r"[^a-z0-9]+", "-", label.lower()).strip("-")[:40] or "evidencia"
         path = self.evidence_dir / f"{eid}-{safe}.json"
-        record = {"evidence_id": eid, "session_id": self.session_id,
-                  "target_id": self.data["target"].get("target_id", ""),
-                  "label": label, "captured_at": _now(),
-                  "payload": payload, "content": content[:20000]}
+        entry = {"evidence_id": eid, "label": label, "file": path.name,
+                 "session_id": self.session_id,
+                 "target_id": self.data["target"].get("target_id", ""),
+                 "captured_at": _now(), "finding_id": finding_id or "",
+                 "method": method or "registro da investigação",
+                 "line": int((payload or {}).get("line") or 0)}
+        entry = contracts.validate_evidence(
+            entry, session_id=self.session_id, target_id=entry["target_id"],
+            known_findings={f.get("id") for f in self.findings})
+        record = {**entry, "payload": payload, "content": content[:20000]}
         atomic_json(path, record)
-        self.evidence.append({"evidence_id": eid, "label": label, "file": path.name,
-                              "captured_at": record["captured_at"],
-                              "session_id": self.session_id,
-                              "target_id": record["target_id"]})
+        self.evidence.append(entry)
         self.save()
-        self.log("evidence.added", {"evidence_id": eid, "label": label})
+        self.log("evidence.added", {"evidence_id": eid, "label": label,
+                                    "finding_id": entry["finding_id"]})
         return eid
 
     def add_note(self, text: str, kind: str = "note") -> None:
         self.data.setdefault("notes", []).append({"kind": kind, "text": text[:2000], "at": _now()})
         self.save()
+
+    def add_interpretation(self, text: str, origin: str = "model",
+                           based_on: list | None = None) -> dict:
+        """Interpretação (ex.: narração do modelo) NUNCA é achado nem evidência.
+
+        Fica em coleção própria, com origem e base declarada, para que o relatório
+        e a interrogação não a confundam com dado verificado.
+        """
+        entry = contracts.validate_interpretation(
+            {"text": text, "origin": origin, "based_on": based_on or [],
+             "at": _now(), "session_id": self.session_id})
+        self.data.setdefault("interpretations", []).append(entry)
+        self.save()
+        return entry
+
+    def assert_target_consistent(self) -> None:
+        """O target_id precisa derivar do alvo canônico gravado."""
+        from .targets import _hash_id
+
+        canonical = (self.data.get("target") or {}).get("canonical", "")
+        recorded = (self.data.get("target") or {}).get("target_id", "")
+        if not canonical or not recorded:
+            raise ValueError("sessão sem alvo canônico/target_id")
+        if _hash_id(canonical) != recorded:
+            raise ValueError("target_id não corresponde ao alvo canônico da sessão")
 
     def add_correction(self, text: str, field: str = "scope") -> None:
         self.data.setdefault("corrections", []).append(
@@ -313,6 +365,7 @@ class Session:
 
     def set_stage(self, key: str, result) -> None:
         entry = result.to_dict() if hasattr(result, "to_dict") else dict(result)
+        entry = contracts.validate_stage({**entry, "key": entry.get("key", key)})
         self.data.setdefault("stages", {})[key] = entry
         self.save()
 

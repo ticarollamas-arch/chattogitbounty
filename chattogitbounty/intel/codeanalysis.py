@@ -364,26 +364,23 @@ def _dedupe(findings: list[Finding]) -> list[Finding]:
     return out
 
 
-def analyze(root: Path, follow_symlinks: bool = False) -> dict:
-    """Executa a análise estática completa do material local."""
+def analyze(root: Path, corpus=None) -> dict:
+    """Executa a análise estática completa do material local.
+
+    Recebe o `Corpus` já carregado pela investigação (uma única varredura por
+    sessão). Sem corpus, carrega um — nunca relê arquivos que outro analisador
+    acabou de ler.
+    """
     root = Path(root)
-    files, skipped = collect_files(root)
-    texts: list[tuple[str, str]] = []
-    text_map: dict[str, str] = {}
-    total = 0
-    read = 0
-    for info in files:
-        if total + info["size"] > MAX_TOTAL_BYTES:
-            skipped.append(f"{info['rel']} (orçamento total de bytes esgotado)")
-            continue
-        text = _read(info["abs"])
-        if text is None:
-            skipped.append(f"{info['rel']} (binário ou ilegível)")
-            continue
-        total += info["size"]
-        read += 1
-        texts.append((info["rel"], text))
-        text_map[info["rel"]] = text
+    if corpus is None:
+        from .corpus import Corpus
+        corpus = Corpus.load(root)
+    files = [{"rel": f.rel, "abs": f.abs, "size": f.size} for f in corpus.files]
+    skipped = list(corpus.skipped)
+    texts: list[tuple[str, str]] = [(f.rel, f.text) for f in corpus.files]
+    text_map: dict[str, str] = {f.rel: f.text for f in corpus.files}
+    total = corpus.total_bytes
+    read = len(texts)
 
     findings: list[Finding] = []
     rule_hits: dict[str, int] = {}
@@ -411,8 +408,9 @@ def analyze(root: Path, follow_symlinks: bool = False) -> dict:
 
     inventory = {
         "root": str(root),
-        "files": len(files),
+        "files": len(files) + len(skipped),
         "text_files": len(texts),
+        "skipped_total": len(skipped),
         "bytes": total,
         "languages": dict(sorted(languages.items(), key=lambda kv: -kv[1])),
         "manifests": manifests,

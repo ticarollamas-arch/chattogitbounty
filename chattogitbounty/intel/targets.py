@@ -91,6 +91,42 @@ def _path_info(path: Path) -> dict:
     return info
 
 
+def inventory_fingerprint(target: "Target", limit: int = 20000) -> str:
+    """Impressão do inventário local (nome, tamanho, mtime), sem ler conteúdo.
+
+    Serve para detectar deriva do alvo entre a criação da sessão e a retomada.
+    Não é hash de conteúdo: alteração que preserve nome/tamanho/mtime não é
+    detectada — limitação declarada no relatório, não silenciada.
+    """
+    if target is None or target.kind != KIND_LOCAL or not target.path:
+        return ""
+    path = Path(target.path)
+    try:
+        if path.is_file():
+            st = path.stat()
+            return hashlib.sha256(
+                f"{path.name}\x00{st.st_size}\x00{st.st_mtime_ns}".encode()).hexdigest()[:16]
+    except OSError:
+        return ""
+    h = hashlib.sha256()
+    count = 0
+    for root, dirs, files in os.walk(path):
+        dirs[:] = sorted(d for d in dirs if d not in _SKIP_DIRS and not d.startswith("."))
+        for name in sorted(files):
+            full = Path(root) / name
+            try:
+                st = full.stat()
+                rel = full.relative_to(path).as_posix()
+            except (OSError, ValueError):
+                continue
+            h.update(f"{rel}\x00{st.st_size}\x00{st.st_mtime_ns}\n".encode("utf-8", "replace"))
+            count += 1
+            if count >= limit:
+                return "truncated:" + h.hexdigest()[:16]
+    head = (target.meta or {}).get("git_head") or ""
+    return (head[:12] + ":" if head else "") + h.hexdigest()[:16]
+
+
 @dataclass(frozen=True)
 class Target:
     raw: str

@@ -16,6 +16,8 @@ _TLD_WILDCARD = re.compile(r"\*\.[a-z]{2,8}(?![\w.\-])")
 _REPO = re.compile(r"\bgithub\.com/([A-Za-z0-9_.-]+)/([A-Za-z0-9_.-]+)")
 _RATE = re.compile(r"(\d+(?:[.,]\d+)?)\s*(?:req|request|requisi[cç][õo]es|chamadas?)\s*(?:por|/)\s*(?:seg(?:undo)?|s)\b", re.I)
 _RATE2 = re.compile(r"\b(?:rate|limite|m[aá]x(?:imo)?)\D{0,20}(\d+(?:[.,]\d+)?)\s*(?:/s|req)", re.I)
+_PATH = re.compile(r"(?<![\w:./])((?:/[\w.\-]+){2,}/?)")
+_LOCAL_URI = re.compile(r"local:(/[^\s,;|]+)")
 
 _PROHIBIT_CUES = ("proibid", "não permitid", "nao permitid", "vedado", "não pode", "nao pode",
                   "sem dos", "sem ddos", "sem engenharia social", "sem brute", "sem exfiltra",
@@ -34,6 +36,7 @@ class ScopeSpec:
     subdomains: list = field(default_factory=list)
     repositories: list = field(default_factory=list)
     applications: list = field(default_factory=list)
+    paths: list = field(default_factory=list)
     environments: list = field(default_factory=list)
     restrictions: list = field(default_factory=list)
     prohibited: list = field(default_factory=list)
@@ -62,6 +65,7 @@ class ScopeSpec:
             f"subdomínios: {j(self.subdomains)}",
             f"repositórios: {j(self.repositories)}",
             f"aplicações: {j(self.applications)}",
+            f"caminhos locais: {j(self.paths)}",
             f"ambientes: {j(self.environments)}",
             f"restrições: {j(self.restrictions)}",
             f"operações proibidas: {j(self.prohibited)}",
@@ -117,6 +121,12 @@ def parse_scope(text: str) -> ScopeSpec:
                         else spec.domains
                     if d not in bucket:
                         bucket.append(d)
+
+        if "://" not in seg:
+            for caminho in _LOCAL_URI.findall(seg) + _PATH.findall(seg):
+                caminho = caminho.rstrip("/") or "/"
+                if caminho not in spec.paths:
+                    spec.paths.append(caminho)
 
         for owner, name in _REPO.findall(seg):
             repo = f"github.com/{owner}/{name}".lower()
@@ -187,9 +197,11 @@ def validate_scope(spec: ScopeSpec, target: Target | None = None) -> list[dict]:
     if len(text) < 40:
         issues.append({"code": "THIN_DESCRIPTION", "level": WARNING,
                        "message": "descrição de escopo muito curta para sustentar decisões de escopo."})
-    if not spec.all_domains() and not spec.repositories and not spec.applications:
+    if not spec.all_domains() and not spec.repositories and not spec.applications \
+            and not spec.paths:
         issues.append({"code": "NO_ASSETS", "level": BLOCKING,
-                       "message": "nenhum domínio, repositório ou aplicação identificado no escopo."})
+                       "message": "nenhum domínio, repositório, aplicação ou caminho local "
+                                  "identificado no escopo."})
 
     for d in spec.all_domains():
         if d.startswith("*.") and d[2:].count(".") < 1:
@@ -218,7 +230,13 @@ def validate_scope(spec: ScopeSpec, target: Target | None = None) -> list[dict]:
                 issues.append({"code": "DOMAIN_NOT_LISTED", "level": BLOCKING,
                                "message": f"{target.canonical} não corresponde a nenhuma regra declarada."})
         if target.kind == KIND_LOCAL:
-            if not spec.repositories and not spec.applications and not spec.all_domains():
+            if spec.paths:
+                coberto, motivo = scope_covers(spec, target)
+                if not coberto:
+                    issues.append({"code": "PATH_NOT_LISTED", "level": BLOCKING,
+                                   "message": f"o caminho do alvo não corresponde ao escopo "
+                                              f"declarado: {motivo}."})
+            elif not spec.repositories and not spec.applications and not spec.all_domains():
                 issues.append({"code": "LOCAL_NO_CONTEXT", "level": WARNING,
                                "message": "alvo local sem aplicação/domínio declarado; a análise fica "
                                           "restrita ao material fornecido."})
@@ -241,6 +259,15 @@ def blocking_issues(issues: list[dict]) -> list[dict]:
     return [i for i in issues if i.get("level") == BLOCKING]
 
 
+def _resolver(caminho: str):
+    from pathlib import Path
+
+    try:
+        return Path(caminho).expanduser().resolve()
+    except (OSError, ValueError):
+        return None
+
+
 def scope_covers(spec: ScopeSpec, target: Target) -> tuple[bool, str]:
     """O alvo está dentro do escopo declarado? (só regras explícitas)."""
     if target.kind == KIND_REPO:
@@ -257,5 +284,14 @@ def scope_covers(spec: ScopeSpec, target: Target) -> tuple[bool, str]:
                 return True, f"coberto pela regra {pattern}"
         return False, "domínio fora das regras declaradas"
     if target.kind == KIND_LOCAL:
-        return True, "material local fornecido pelo próprio usuário"
+        if not spec.paths:
+            return True, "material local fornecido pelo próprio usuário (nenhum caminho no escopo)"
+        alvo = _resolver(target.path or "")
+        if alvo is None:
+            return False, "caminho local inválido"
+        for declarado in spec.paths:
+            base = _resolver(declarado)
+            if base is not None and (alvo == base or base in alvo.parents):
+                return True, f"coberto pelo caminho declarado {declarado}"
+        return False, "caminho do alvo não consta no escopo declarado"
     return False, "tipo de alvo sem regra de cobertura"

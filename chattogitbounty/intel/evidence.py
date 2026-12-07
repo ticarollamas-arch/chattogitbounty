@@ -84,6 +84,7 @@ class Evidence:
     captured_at: str
     session_id: str = ""
     target_id: str = ""
+    finding_id: str = ""
     validation_state: str = "indicio"
     limitations: str = ""
 
@@ -226,9 +227,12 @@ def refute(findings: list, inventory: dict) -> list[dict]:
 
 def coverage(inventory: dict, analyzed: int) -> dict:
     total = int(inventory.get("text_files") or 0)
+    pulados = int(inventory.get("skipped_total") or 0)
+    nao_analisados = max(0, total - analyzed, pulados)
+    base = analyzed + nao_analisados
     return {"text_files": total, "analyzed": analyzed,
-            "not_analyzed": max(0, total - analyzed),
-            "percent": round(100.0 * analyzed / total, 1) if total else 0.0,
+            "not_analyzed": nao_analisados,
+            "percent": round(100.0 * analyzed / base, 1) if base else 0.0,
             "limits": ["análise estática por padrões: não há execução nem prova de alcance",
                        "arquivos binários, gerados e acima do limite de tamanho não foram lidos",
                        "ausência de indício não é prova de segurança"]}

@@ -77,3 +77,47 @@ def test_escopo_valido_passa(tmp_path):
     target = build_target(str(tmp_path))
     spec = parse_scope(scope_for("alpha"))
     assert not blocking_issues(validate_scope(spec, target))
+
+
+# --------------------------------------------------- escopo com material local
+def test_escopo_reconhece_caminho_local_e_dispensa_ativos_de_rede(tmp_path):
+    from chattogitbounty.intel.scoping import parse_scope, scope_covers, validate_scope
+    from chattogitbounty.intel.targets import build_target
+
+    alvo_dir = tmp_path / "app-local"
+    alvo_dir.mkdir()
+    texto = (f"programa: correção local\nem escopo: {alvo_dir}\n"
+             "aplicação local do próprio dono\nambiente: local\n"
+             "proibido DoS e engenharia social\nlimite 2 req/s")
+    spec = parse_scope(texto)
+    assert str(alvo_dir) in spec.paths
+    codigos = [i["code"] for i in validate_scope(spec, build_target(str(alvo_dir)))]
+    assert "NO_ASSETS" not in codigos and "PATH_NOT_LISTED" not in codigos
+    coberto, motivo = scope_covers(spec, build_target(str(alvo_dir)))
+    assert coberto and "caminho declarado" in motivo
+
+
+def test_alvo_local_fora_dos_caminhos_declarados_e_bloqueado(tmp_path):
+    from chattogitbounty.intel.scoping import parse_scope, scope_covers, validate_scope
+    from chattogitbounty.intel.targets import build_target
+
+    autorizado = tmp_path / "autorizado"
+    outro = tmp_path / "outro"
+    autorizado.mkdir()
+    outro.mkdir()
+    spec = parse_scope(f"programa: local\nem escopo: {autorizado}\n"
+                       "proibido DoS\nlimite 1 req/s")
+    issues = validate_scope(spec, build_target(str(outro)))
+    assert any(i["code"] == "PATH_NOT_LISTED" and i["level"] == "bloqueante" for i in issues)
+    assert scope_covers(spec, build_target(str(outro)))[0] is False
+
+
+def test_alvo_local_aceito_quando_caminho_autorizado_e_ancestral(tmp_path):
+    from chattogitbounty.intel.scoping import parse_scope, scope_covers
+    from chattogitbounty.intel.targets import build_target
+
+    raiz = tmp_path / "monorepo"
+    filho = raiz / "servico"
+    filho.mkdir(parents=True)
+    spec = parse_scope(f"em escopo: {raiz}\nproibido DoS\nlimite 1 req/s")
+    assert scope_covers(spec, build_target(str(filho)))[0] is True
