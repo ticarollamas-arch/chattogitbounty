@@ -51,6 +51,9 @@ class Agent:
         self._tools_cache = ""
         self.refresh_clients()
         self.messages: list[dict] = []
+        # investigação isolada em andamento (CyberHunt Intelligence Engine).
+        # Quando presente, o contexto do modelo vem só da sessão — nunca do cwd.
+        self.investigation = None
         self.session_id = datetime.now().strftime("%Y%m%d-%H%M%S-") + uuid.uuid4().hex[:4]
         self.allowed_tools: set[str] = set()
         self.task_state = "pendente"
@@ -88,6 +91,24 @@ class Agent:
             installed = discovery.installed_names()
         except Exception:  # noqa: BLE001
             installed = []
+        invest = getattr(self, "investigation", None)
+        if invest is not None:
+            # Isolamento: escopo e alvo vêm exclusivamente da sessão de investigação.
+            from .intel.isolation import ContextIsolationEngine, ContextLeak
+            sess = invest.session
+            try:
+                isolation_block = ContextIsolationEngine(sess.store).build_prompt_block(sess)
+            except ContextLeak as exc:
+                isolation_block = f"# ISOLAMENTO VIOLADO\n{exc}\nNão use dados de outra sessão."
+            env = environment_block(
+                self.ctx.cwd, self.cfg.mode,
+                "\n".join(sess.scope.summary_lines()),
+                plan_mode=self.cfg.mode == "plan",
+                especializacao_txt=agents_mod.addendum(self.cfg.especializacao, installed),
+                tools_resumo=self.tools_resumo(), include_memory=False,
+            )
+            return {"role": "system",
+                    "content": SYSTEM_PROMPT + "\n\n" + env + "\n\n" + isolation_block}
         env = environment_block(
             self.ctx.cwd, self.cfg.mode, self.scope.summary(),
             plan_mode=self.cfg.mode == "plan",
@@ -272,6 +293,16 @@ class Agent:
             return f"ERRO: {e}. Reenvie com JSON válido."
         summary = tool.summary(args) if tool.summary else ""
         self._show_call(name, summary)
+
+        invest = getattr(self, "investigation", None)
+        if invest is not None:
+            from .intel.control import ExecutionStopped
+            try:
+                invest.control.register_action(name, args)
+            except ExecutionStopped as exc:
+                self.console.print(Text(f"   ↳ bloqueado pelo controle: {exc}", style=ERR))
+                return (f"BLOQUEADO pelo controle de execução da investigação: {exc}. "
+                        "Não repita a mesma ação; use /bounty status para ver o orçamento.")
 
         allowed, reason = self._permission(tool, args)
         if not allowed:

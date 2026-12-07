@@ -1,5 +1,40 @@
 # Changelog
 
+## 3.2.0-dev (2026-12-07) — CyberHunt Intelligence Engine
+
+- **Isolamento real entre investigações.** Uma sessão = um diretório
+  (`~/.chattogitbounty/investigations/CHL-…/`) com `session.json`, `reports/`,
+  `evidence/` e `logs/`. Fim do alvo ativo global em `.ctgb/bounty.json`;
+  achados/evidências carregam `session_id` e `target_id`; `ContextLeak` é
+  levantado quando o contexto da sessão cita alvo de outra investigação.
+- **Fluxo obrigatório de entrada** (`intel/intake.py`, `/bounty`, `--bounty`):
+  alvo → autorização declarada → escopo validado com pedido de esclarecimento →
+  revisão corrigível. Nada executa antes da confirmação.
+- **Parser de decisão** (`intel/decisions.py`): S/N em linguagem natural,
+  limitação ("somente análise estática"), detecção de contradição, autorização
+  vinculada à operação e de uso único (fim do `allowed_tools` por ferramenta).
+- **Controle de execução** (`intel/control.py`): tempo por etapa, orçamento
+  total, cota de ferramentas, tentativas, repetição, ausência de progresso,
+  pausa, cancelamento e retomada com estado persistido. Integrado ao loop do
+  agente (`Agent._execute_one`).
+- **Plano finito de 8 etapas em 6 ciclos** com etapa não aplicável registrada em
+  vez de encenada; correção de laço infinito em `next_stage`.
+- **Relatórios por etapa** no terminal e em Markdown, gerados da mesma estrutura
+  de dados; `05_final_report.md` consolida cobertura, limitações, evidências,
+  correlações, plano de validação e declaração de honestidade.
+- **Análise real**: 18 regras estáticas com arquivo:linha, análise estrutural de
+  rotas (assimetria de autorização), dependências (10 formatos + tabela local) e
+  patches git (guard removido, regressão).
+- **Refutação e correlação**: rebaixamento explícito de confiança com motivo e
+  cadeias de risco com base em IDs e explicação alternativa obrigatória.
+- **Interrogação** (`intel/interrogation.py`): 19 intenções, respostas ancoradas
+  em registros; pergunta sobre atividade não executada recebe negativa explícita.
+- **Auditoria por sessão** (`intel/auditlog.py`) além do `audit.log` global.
+- `soc.integrity()` não derruba mais a verificação com arquivo ilegível.
+- 68 testes novos (`tests/test_intel_*.py`); suíte completa em 129 passed,
+  1 skip justificado (binário `file` ausente no ambiente).
+
+
 ## 3.1.0-dev (2026-12-05) — Sessão de bounty, dedupe e pipeline de achados (R1–R8)
 
 - `bounty.py` (novo, R1): sessão persistente em `.ctgb/bounty.json` — programa,
