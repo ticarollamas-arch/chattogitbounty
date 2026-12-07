@@ -75,6 +75,37 @@ bloqueia ferramenta pesada antes de executar, RLIMIT_AS de 1,5 GB por subprocess
 saídas longas truncadas. Estado da sessão em `.ctgb/bounty.json`; escopo em
 `.ctgb/scope.json` (importe com `/scope-import examples/scope.json`).
 
+## Agente de Bounty — investigação isolada (3.2 / CyberHunt Intelligence Engine)
+
+`ctgb --bounty` (ou `/bounty` dentro do REPL) abre o fluxo obrigatório:
+
+1. **Qual é o alvo que você deseja investigar?** (domínio, repositório ou caminho local)
+2. **Você possui autorização para realizar essa investigação nesse alvo?** — resposta em
+   linguagem natural; fica registrada como declaração humana, não como prova técnica.
+3. **Qual é o escopo autorizado para esta investigação?** — domínios, subdomínios,
+   repositórios, aplicações, ambientes, proibições, limites de frequência.
+4. **Revisão do escopo** (recursos autorizados/excluídos, restrições, objetivo e
+   metodologia). Você pode corrigir. Só depois a investigação começa.
+
+Cada investigação é uma sessão isolada em `~/.chattogitbounty/investigations/<ID>/`:
+`session.json`, `reports/` (00…05 + um relatório por etapa), `evidence/`, `logs/`.
+Nenhum alvo, achado ou evidência de outra sessão é reaproveitado.
+
+Durante a execução, cada etapa publica no terminal o seu relatório (objetivo, o que foi
+realizado, ferramentas e métodos, resultados, limitações, conclusão e justificativa de
+avanço) e grava o mesmo conteúdo em Markdown.
+
+Comandos: `/bounty status` · `ask <pergunta>` · `pause` · `resume` · `cancel` · `run` ·
+`report` · `findings` · `evidence` · `log` · `isolation` · `fix <correção de escopo>` ·
+`sessions` · `use <id>`. Perguntas em linguagem natural durante a sessão são respondidas
+pelos registros reais ("quais arquivos você examinou?", "houve PoC?", "o que falta?").
+
+Escopo desta camada: **análise estática local** (18 regras com arquivo:linha, análise
+estrutural de rotas, dependências, patches git, refutação, correlação). Ela não executa
+tráfego, não explora e **não declara vulnerabilidade confirmada**; achados ficam em
+`hipótese`/`indício` com confiança e limitações. Validação dinâmica permanece no modo
+agente, sob escopo e aprovação. Limitações completas em `IMPLEMENTATION_REPORT.md`.
+
 ## Testes
 
 ```bash
@@ -82,7 +113,7 @@ python -m pip install '.[dev]'
 python -m pytest -o addopts='' -q
 ```
 
-Use uma venv; não instale no Python de sistema do Kali. Testes locais usam mocks e servidores loopback. Veja `docs/TEST_RESULTS.md`, `docs/BUG_MATRIX.md`, `docs/PROVIDERS.md`, `SECURITY.md` e `CHANGELOG.md`.
+Use uma venv; não instale no Python de sistema do Kali. Testes locais usam mocks e servidores loopback. Veja `docs/INTEL_ENGINE.md` (arquitetura da investigação), `IMPLEMENTATION_REPORT.md` (diagnóstico, mudanças e resultados dos testes), `docs/TEST_RESULTS.md`, `docs/BUG_MATRIX.md`, `docs/PROVIDERS.md`, `SECURITY.md` e `CHANGELOG.md`.
 
 ## Limites
 

@@ -112,7 +112,8 @@ código. Caminhos e links completos. Termine com o resultado, não com pergunta 
 
 
 def environment_block(cwd: Path, mode: str, scope_summary: str, plan_mode: bool,
-                      especializacao_txt: str = "", tools_resumo: str = "") -> str:
+                      especializacao_txt: str = "", tools_resumo: str = "",
+                      include_memory: bool = True) -> str:
     parts = [
         "# Ambiente",
         f"- Data: {date.today().isoformat()}",
@@ -137,9 +138,10 @@ def environment_block(cwd: Path, mode: str, scope_summary: str, plan_mode: bool,
     if mode == "soc":
         parts += ["", "MODO SOC: apenas monitoramento defensivo (soc_monitor, soc_check_iocs, "
                       "leitura de logs). Não execute ações ativas."]
-    mem = load_project_memory(cwd)
-    if mem:
-        parts += ["", "# Memória do projeto", mem]
+    if include_memory:
+        mem = load_project_memory(cwd)
+        if mem:
+            parts += ["", "# Memória do projeto", mem]
     return "\n".join(parts)
 
 

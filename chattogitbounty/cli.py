@@ -12,7 +12,7 @@ from rich.markdown import Markdown
 from rich.table import Table
 from rich.text import Text
 
-from . import __version__, agents
+from . import __version__, agents, bounty_mode
 import json
 from .config import atomic_json
 from .agent import Agent
@@ -30,6 +30,8 @@ HELP = """\
 |---|---|
 | `/plan` `/ask` `/auto` `/soc` `/lab` | modo: análise · aprovação · autônomo · defensivo · laboratório |
 | `/agent <área>` | ativa uma especialização (ex.: `/agent bugbounty`, `/agent forensics`) |
+| `/bounty` | Agente de Bounty: alvo → autorização → escopo → revisão → investigação isolada |
+| `/bounty status` · `ask` · `pause` · `resume` · `cancel` · `report` | controle humano da investigação |
 | `/tools [categoria]` | ferramentas do catálogo e quais estão instaladas |
 | `/providers` · `/provider <nome>` | lista provedores de IA · escolhe o ativo |
 | `/models` · `/model <nome>` | modelos do provedor ativo · troca o modelo |
@@ -138,7 +140,10 @@ def make_prompt_session():
         words = ["/help", "/plan", "/ask", "/auto", "/soc", "/lab", "/agent", "/tools", "/providers",
                  "/provider", "/models", "/model", "/key", "/github-token", "/wireless", "/soc",
                  "/forensics", "/malware", "/scope", "/report", "/status", "/stop", "/cd", "/compact",
-                 "/clear", "/sessions", "/resume", "/usage", "/config", "/banner", "/exit"]
+                 "/clear", "/sessions", "/resume", "/usage", "/config", "/banner", "/exit",
+                 "/bounty", "/bounty status", "/bounty ask", "/bounty pause", "/bounty resume",
+                 "/bounty cancel", "/bounty report", "/bounty findings", "/bounty evidence",
+                 "/bounty sessions"]
         words += [f"/agent {k}" for k in agents.names()]
         return PromptSession(history=InMemoryHistory(),
                              completer=WordCompleter(words, sentence=True))
@@ -232,6 +237,8 @@ def handle_command(line: str, agent: Agent, console: Console) -> bool:
         console.print(Text(f"modo: {desc}", style=PURPLE_L))
         if cmd == "/soc":
             _run_builtin(agent, console, "soc")
+    elif cmd == "/bounty":
+        bounty_mode.command(arg, agent, console)
     elif cmd == "/agent":
         if not arg:
             console.print(Text("especializações: " + ", ".join(agents.names()), style=PURPLE_L))
@@ -291,12 +298,22 @@ def handle_command(line: str, agent: Agent, console: Console) -> bool:
     elif cmd == "/status":
         _status(agent, console)
     elif cmd == "/stop":
-        console.print(Text("nada rodando agora (durante uma tarefa, use Ctrl+C).", style=DIM))
+        inv = getattr(agent, "investigation", None)
+        if inv is not None and inv.session.state in ("executando", "pausada", "pronta"):
+            inv.control.cancel()
+            inv.session.set_state("cancelada")
+            console.print(Text("investigação cancelada; relatórios parciais preservados.", style="yellow"))
+        else:
+            console.print(Text("nada rodando agora (durante uma tarefa, use Ctrl+C).", style=DIM))
     elif cmd == "/prompt":
         _prompt_engineer(agent, console, arg)
     elif cmd == "/banner":
         render_banner(console, cfg.active_model, cfg.mode)
     elif cmd == "/clear":
+        if getattr(agent, "investigation", None) is not None:
+            console.print(Text("investigação destacada desta conversa; use /bounty use <sessão> "
+                               "para retomá-la.", style=DIM))
+            agent.investigation = None
         agent.save_session()
         agent.messages.clear()
         agent.task_state = "pendente"
@@ -497,6 +514,8 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("-p", "--print", action="store_true", help="executa o pedido e sai")
     ap.add_argument("--plan", action="store_true"); ap.add_argument("--auto", action="store_true")
     ap.add_argument("--soc", action="store_true"); ap.add_argument("--lab", action="store_true")
+    ap.add_argument("--bounty", action="store_true",
+                    help="inicia o Agente de Bounty (alvo, autorização, escopo, revisão)")
     ap.add_argument("-a", "--agent", help="especialização inicial")
     ap.add_argument("--provider", help="provedor de IA ativo")
     ap.add_argument("-m", "--model", help="modelo")
@@ -549,6 +568,12 @@ def main(argv: list[str] | None = None) -> int:
     console.print(Text(f"pasta: {agent.ctx.cwd}  ·  /help para comandos  ·  modo {cfg.mode.upper()}",
                        style=DIM))
     session = make_prompt_session()
+    if a.bounty:
+        if not sys.stdin.isatty():
+            console.print(Text("--bounty exige terminal interativo (alvo, autorização e escopo "
+                               "precisam de resposta humana).", style="yellow"))
+        else:
+            bounty_mode.start(agent, console)
     if initial:
         agent.run(initial)
     while True:
@@ -588,6 +613,10 @@ def main(argv: list[str] | None = None) -> int:
             continue
         if line.startswith("!"):
             console.print(Text("Execução shell arbitrária indisponível nesta versão. Use seu terminal diretamente.")); continue
+        inv = getattr(agent, "investigation", None)
+        if inv is not None and bounty_mode.is_question(line):
+            console.print(Text(inv.interrogate(line)["answer"]))
+            continue
         console.print()
         agent.run(line)
     console.print(Text("até a próxima, hacker. ⬡", style=PURPLE))

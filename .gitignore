@@ -9,3 +9,4 @@ build/
 .pytest_cache/
 tests/.ctgb_home/
 *.zip
+.ctgb/

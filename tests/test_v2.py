@@ -170,7 +170,9 @@ def _scope(in_scope):
 
 
 def test_runner_modo_e_escopo():
-    # ferramenta de leitura instalada executa
+    # ferramenta de leitura instalada executa (o binário precisa existir no host)
+    if not discovery.which("file"):
+        pytest.skip("binário 'file' ausente neste ambiente")
     r = runner.run_tool("file", ["/bin/ls"], mode="ask")
     assert r.ok and "ELF" in r.output
     # plan não executa nível local

@@ -80,11 +80,14 @@ def integrity(paths: list[str] | None = None, update: bool = False) -> str:
     cur = {}
     for p in paths:
         fp = Path(p)
-        if fp.is_file():
-            try:
-                cur[p] = hashlib.sha256(fp.read_bytes()).hexdigest()
-            except OSError:
-                cur[p] = "ilegível"
+        try:
+            if not fp.is_file():
+                continue
+            cur[p] = hashlib.sha256(fp.read_bytes()).hexdigest()
+        except OSError:
+            # arquivo existe mas não é legível para este usuário: registra o fato,
+            # não derruba a verificação de integridade
+            cur[p] = "ilegível"
     base = {}
     if BASELINE.exists():
         try:
