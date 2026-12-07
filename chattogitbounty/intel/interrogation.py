@@ -44,6 +44,12 @@ _INTENTS = [
     ("coverage", ("cobertura", "o que nao foi analisado", "limitac")),
     ("scope", ("qual o escopo", "escopo autorizado", "autorizacao", "alvo desta sessao")),
     ("decisions", ("quais decisoes", "aprovacoes", "autorizou o que", "registro de decisao")),
+    ("api", ("superficie de api", "quais rotas", "que rotas", "rotas expostas", "endpoints",
+             "mapa de api", "rotas mapeadas")),
+    ("business", ("logica de negocio", "fluxo de negocio", "regra de negocio", "fluxos de negocio",
+                  "decisoes de negocio", "cupom", "estoque", "preco", "pagamento")),
+    ("interpretations", ("sua interpretacao", "sua opiniao", "o que voce acha",
+                         "sua conclusao pessoal", "sua leitura")),
 ]
 
 
@@ -111,7 +117,11 @@ def answer_question(session, question: str) -> dict:
                 res = stages.get(st.get("key", ""), {})
                 linhas.append(f"- {_stage_line(st)}: {res.get('conclusion', 'sem conclusão registrada')}")
             ans = "\n".join(linhas)
-        base = ["session.stages", "session.plan"]
+            antigos = [f for f in session.findings if f.get("stale")]
+            if antigos:
+                ans += (f"\nAtenção: {len(antigos)} achado(s) foram marcados como antigos por "
+                        "deriva do alvo; valem para o material anterior, não para o atual.")
+        base = ["session.stages", "session.plan", "session.findings[*].stale"]
 
     elif intent == "files":
         files = _analysis_files(session)
@@ -324,6 +334,60 @@ def answer_question(session, question: str) -> dict:
                ("; ".join(spec.prohibited) or "nenhuma declarada (limitação registrada)"))
         base = ["session.target", "session.scope"]
 
+    elif intent == "api":
+        sup = session.data.get("api_surface") or {}
+        endpoints = sup.get("endpoints") or []
+        if not endpoints:
+            ans = ("Nenhuma rota declarada foi inventariada nesta sessão "
+                   f"({sup.get('count', 0)} endpoint(s)). A etapa de regras estáticas pode não "
+                   "ter sido executada ou o material não declara rotas reconhecíveis.")
+        else:
+            linhas = [f"Superfície HTTP inventariada estaticamente: {len(endpoints)} rota(s) em "
+                      f"{sup.get('files_with_routes', '?')} arquivo(s)."]
+            for e in endpoints[:20]:
+                linhas.append(f"- {e.get('method')} {e.get('path')} — {e.get('file')}:{e.get('line')} "
+                              f"· guarda explícita: {'sim' if e.get('guarded') else 'não'}")
+            if sup.get("truncated"):
+                linhas.append("- limite de inventário atingido: a lista está incompleta")
+            linhas.append("Nenhuma requisição foi enviada: a superfície é declarada no código, "
+                          "não confirmada em execução.")
+            ans = "\n".join(linhas)
+        base = ["session.api_surface"]
+
+    elif intent == "business":
+        log = session.data.get("business_logic") or {}
+        flows = log.get("flows") or []
+        achados = [f for f in session.findings if str(f.get("rule", "")).startswith("LOGIC")]
+        if not flows and not achados:
+            ans = ("Nenhum fluxo de negócio (valor, papel, estoque, cupom, pagamento) foi "
+                   "identificado no material desta sessão.")
+        else:
+            linhas = [f"Fluxos de negócio localizados: {len(flows)} arquivo(s)."]
+            for f in flows[:10]:
+                linhas.append(f"- {f.get('file')}: {', '.join(f.get('flows') or [])}")
+            linhas.append(f"Hipóteses específicas de lógica registradas: {len(achados)}.")
+            for f in achados[:10]:
+                linhas.append(f"  - {f.get('id')} [{STATE_LABEL.get(f.get('state'), f.get('state'))}] "
+                              f"{f.get('title')} — {f.get('component')}:{f.get('line')}")
+            linhas.append("Nenhum fluxo foi executado; as regras de negócio reais não foram "
+                          "confirmadas com o responsável pelo programa.")
+            ans = "\n".join(linhas)
+        base = ["session.business_logic", "session.findings[LOGIC*]"]
+
+    elif intent == "interpretations":
+        interps = session.data.get("interpretations") or []
+        if not interps:
+            ans = ("Nenhuma interpretação do modelo foi registrada nesta sessão. "
+                   "Interpretação não é evidência: só registro o que veio de arquivo, "
+                   "ferramenta ou etapa executada.")
+        else:
+            ans = ("Interpretações registradas (não são achados nem evidências):\n"
+                   + "\n".join(f"- {i.get('at')} [{i.get('origin')}] {i.get('text')}"
+                                + (f" (base: {', '.join(i.get('based_on') or [])})"
+                                   if i.get("based_on") else " (sem base declarada)")
+                                for i in interps[:10]))
+        base = ["session.interpretations"]
+
     elif intent == "decisions":
         decs = session.data.get("decisions") or []
         if not decs:
@@ -357,7 +421,8 @@ def answer_question(session, question: str) -> dict:
                "pendente; quais evidências sustentam isso; qual foi a finalidade de determinada "
                "verificação; o que falta para concluir; por que avançou; explique para uma pessoa "
                "sem conhecimento técnico; houve PoC/validação dinâmica; qual a cobertura; qual o "
-               "escopo; quais decisões foram registradas.\n"
+               "escopo; quais decisões foram registradas; qual a superfície de API; qual a "
+               "lógica de negócio identificada; qual a sua interpretação.\n"
                "Se a pergunta for sobre uma atividade específica, diga o nome dela — eu respondo "
                "somente se houver registro.")
         base = ["nenhum registro correspondente"]

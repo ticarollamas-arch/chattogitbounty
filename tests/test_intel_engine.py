@@ -1,6 +1,8 @@
 """Execution Controller, relatórios por etapa, análise real e correlação."""
 from __future__ import annotations
 
+import pytest
+
 from chattogitbounty.intel.control import (  # noqa: I001
     Budget, ExecutionController, RepeatedAction)
 from chattogitbounty.intel.engine import Investigation
@@ -203,3 +205,30 @@ def test_etapa_nao_aplicavel_e_registrada_sem_invencao(tmp_path):
     assert patch_stage["status"] == "nao_aplicavel"
     assert "git" in patch_stage["conclusion"].lower()
     assert "não executada" in patch_stage["conclusion"].lower()
+
+
+def test_retomada_nao_devolve_orcamento_de_tempo(tmp_path):
+    """Pausar e retomar não pode zerar o tempo total já consumido."""
+    from chattogitbounty.intel.control import Budget, ExecutionController
+    from chattogitbounty.intel.sessions import SessionStore
+
+    from intel_helpers import make_alpha, new_session
+
+    store = SessionStore(tmp_path / "inv")
+    sess = new_session(store, make_alpha(tmp_path), "alpha")
+    agora = [0.0]
+    ctl = ExecutionController(sess, Budget(total_seconds=10, stage_seconds=100),
+                              clock=lambda: agora[0])
+    ctl.register_action("a", {})
+    assert ctl.elapsed_total() == 0.0
+    agora[0] = 6.0
+    ctl.begin_stage("s1")
+    ctl.end_stage(progress=True)          # 6s de trabalho medido
+    sess.execution["paused"] = True
+    ctl.pause("teste")
+    ctl.resume()                           # retomada em t=6
+    assert ctl.elapsed_total() == 6.0
+    agora[0] = 11.0
+    with pytest.raises(Exception) as exc:
+        ctl.begin_stage("s2")
+    assert "orçamento total" in str(exc.value)

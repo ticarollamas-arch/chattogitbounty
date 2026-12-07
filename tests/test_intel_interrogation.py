@@ -108,3 +108,44 @@ def test_pergunta_fora_do_escopo_lista_o_que_sabe(tmp_path):
     r = inv.interrogate("qual a cor do céu?")
     assert r["intent"] in ("unknown", "not_performed")
     assert "Perguntas suportadas" in r["answer"] or "nenhuma atividade" in r["answer"].lower()
+
+
+# ------------------------------------------------- fase E: novas superfícies
+def test_responde_superficie_de_api_sem_prometer_execucao(tmp_path):
+    inv = _run(tmp_path)
+    r = inv.interrogate("qual a superfície de API mapeada?")
+    assert r["intent"] == "api"
+    assert "rota(s)" in r["answer"]
+    assert "/admin" in r["answer"]
+    assert "Nenhuma requisição foi enviada" in r["answer"]
+    assert "session.api_surface" in r["based_on"]
+
+
+def test_responde_logica_de_negocio_declarando_hipotese(tmp_path):
+    inv = _run(tmp_path)
+    r = inv.interrogate("qual a lógica de negócio identificada?")
+    assert r["intent"] == "business"
+    assert ("Nenhum fluxo" in r["answer"]) or ("Fluxos de negócio localizados" in r["answer"])
+    assert "não foram" in r["answer"] or "Nenhum fluxo foi executado" in r["answer"]
+
+
+def test_interpretacao_do_modelo_nunca_vira_fato(tmp_path):
+    inv = _run(tmp_path)
+    vazio = inv.interrogate("qual a sua interpretação?")
+    assert vazio["intent"] == "interpretations"
+    assert "Nenhuma interpretação" in vazio["answer"]
+    inv.session.add_interpretation("o handler de relatório parece central",
+                                   origin="model", based_on=["SEC005"])
+    r = inv.interrogate("qual a sua interpretação?")
+    assert "não são achados nem evidências" in r["answer"]
+    assert "base: SEC005" in r["answer"]
+
+
+def test_achados_antigos_sao_anunciados_na_retomada(tmp_path):
+    from pathlib import Path
+
+    inv = _run(tmp_path)
+    (Path(inv.session.target.path) / "novo.py").write_text("x = 1\n", encoding="utf-8")
+    inv.refresh_target("novo estado aceito")
+    r = inv.interrogate("o que você fez até agora?")
+    assert "marcados como antigos" in r["answer"]

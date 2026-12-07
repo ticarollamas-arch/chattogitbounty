@@ -90,6 +90,10 @@ class ExecutionController:
         st.setdefault("stop_reason", "")
         self._stage_key = ""
         self._stage_start = self.clock()
+        # tempo já consumido em execuções anteriores (persistido por etapa)
+        self._spent_before = float(sum(
+            float(v) for v in (st.get("stage_seconds") or {}).values())) \
+            if st.get("stage_seconds") else 0.0
         self._start = self.clock()
 
     # ------------------------------------------------------------ persistência
@@ -114,6 +118,8 @@ class ExecutionController:
         self.session.execution["paused"] = False
         self.session.execution["stop_reason"] = ""
         self.session.execution["no_progress_streak"] = 0
+        # retomar não devolve orçamento: o tempo já gasto continua contando
+        self._spent_before += max(0.0, self.clock() - self._start)
         self._start = self.clock()
         self._stage_start = self.clock()
         self._save()
@@ -137,7 +143,7 @@ class ExecutionController:
         return int(self.session.execution.get("tool_calls", 0))
 
     def elapsed_total(self) -> float:
-        return self.clock() - self._start
+        return self._spent_before + (self.clock() - self._start)
 
     # ------------------------------------------------------------ etapa
     def begin_stage(self, key: str) -> None:

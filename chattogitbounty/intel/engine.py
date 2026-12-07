@@ -11,8 +11,8 @@ import time
 from dataclasses import asdict, dataclass, field
 from datetime import datetime
 
-from . import codeanalysis, corpus as corpus_mod
-from . import deps as deps_mod, patch as patch_mod
+from . import api as api_mod, codeanalysis, corpus as corpus_mod
+from . import deps as deps_mod, logic as logic_mod, patch as patch_mod
 from .control import (Budget, Cancelled, ExecutionController, ExecutionStopped,
                       NoProgress, StageTimeout)
 from .evidence import Finding, correlate, coverage, refute
@@ -416,8 +416,16 @@ class Investigation:
         t0 = time.time()
         self.control.check_deadline()
         data = self._analysis_data()
+        api_data = api_mod.analyze(self._corpus_data())
+        logic_data = logic_mod.analyze(self._corpus_data())
+        self.session.data["api_surface"] = {
+            "count": len(api_data["endpoints"]), "endpoints": api_data["endpoints"],
+            "files_with_routes": api_data["files_with_routes"],
+            "truncated": api_data["truncated"]}
+        self.session.data["business_logic"] = {
+            "count": len(logic_data["flows"]), "flows": logic_data["flows"]}
         novos = []
-        for finding in data["findings"]:
+        for finding in list(data["findings"]) + api_data["findings"] + logic_data["findings"]:
             entry = self.session.add_finding(finding)
             novos.append(entry["id"])
             if len(r.evidence) < 40:
@@ -427,18 +435,40 @@ class Investigation:
                      "component": finding.component, "line": finding.line,
                      "state": finding.state, "confidence": finding.confidence},
                     content=finding.snippet, finding_id=entry["id"],
-                    method=f"regra estática {finding.rule} sobre {_alvo_do_achado(finding)}"))
+                    method=f"{finding.method} ({_alvo_do_achado(finding)})"))
+        if api_data["endpoints"]:
+            r.evidence.append(self.session.add_evidence(
+                "superficie-api",
+                {"endpoints": api_data["endpoints"][:200],
+                 "files_with_routes": api_data["files_with_routes"]},
+                content="\n".join(f"{e['method']} {e['path']} {e['file']}:{e['line']}"
+                                  for e in api_data["endpoints"][:200]),
+                method="inventário estático de rotas declaradas"))
+        if logic_data["flows"]:
+            r.evidence.append(self.session.add_evidence(
+                "fluxos-de-negocio",
+                {"flows": logic_data["flows"]},
+                content="\n".join(f"{f['file']}: {', '.join(f['flows'])}"
+                                  for f in logic_data["flows"]),
+                method="inventário estático de fluxos de negócio"))
         r.findings = novos
         r.did = [f"regras estáticas aplicadas sobre {data['files_read']} arquivo(s)",
                  f"{len(data['rule_hits'])} regra(s) com ocorrência; "
-                 f"{len(novos)} indício(s) registrado(s)"]
+                 f"{len(novos)} indício(s) registrado(s)",
+                 f"{len(api_data['endpoints'])} rota(s) inventariada(s) em "
+                 f"{api_data['files_with_routes']} arquivo(s) com superfície HTTP",
+                 f"{len(logic_data['flows'])} arquivo(s) com fluxo de negócio identificado"]
         if data["rule_hits"]:
             r.did.append("regras acionadas: " + ", ".join(
                 f"{k} ({v})" for k, v in sorted(data["rule_hits"].items())))
         r.methods = ["análise estática por padrão sintático com exclusão de placeholders",
                      "análise estrutural comparativa entre rotas do mesmo arquivo",
                      "verificação de política de versionamento (.env × .gitignore)",
-                     "verificação de presença de validação de entrada"]
+                     "verificação de presença de validação de entrada",
+                     "inventário de superfície HTTP (Flask/FastAPI, Django, Express) com "
+                     "verificação de guarda, CSRF, IDOR, atribuição em massa e caminho de arquivo",
+                     "inferência de fluxos de negócio (valor, papel, estoque, cupom, pagamento) "
+                     "e verificação de check-then-act e idempotência"]
         r.pending = [f"{f['id']}: verificar alcance real de {f['rule']} em {f['component']}:{f['line']}"
                      for f in self.session.findings if f["id"] in novos][:15]
         nao_disparadas = [rid for rid in ("SEC001", "SEC002", "SEC003", "SEC004", "SEC005", "SEC006",
@@ -449,7 +479,8 @@ class Investigation:
         r.coverage_gaps = (data["inventory"].get("not_analyzed") or [])[:10]
         r.limits = ["análise estática não prova explorabilidade nem ausência de vulnerabilidade",
                     "regras sintáticas não seguem fluxo de dados completo entre arquivos",
-                    "arquivos binários/gerados não foram lidos"]
+                    "arquivos binários/gerados não foram lidos",
+                    *api_data["limits"], *logic_data["limits"]]
         r.conclusion = (f"{len(novos)} indício(s) registrado(s) com arquivo:linha e trecho. "
                         "Nenhum é vulnerabilidade confirmada: falta prova de alcance."
                         if novos else
@@ -459,7 +490,11 @@ class Investigation:
         r.advance_reason = ("há indícios que exigem tentativa de refutação." if novos else
                             "segue para correlação/dependências para cobrir outras classes de risco.")
         r.tools = [{"name": "motor de regras estáticas (interno)",
-                    "purpose": "aplicar regras com arquivo:linha e exclusão de falsos positivos simples"}]
+                    "purpose": "aplicar regras com arquivo:linha e exclusão de falsos positivos simples"},
+                   {"name": "analisador de superfície API (interno)",
+                    "purpose": "inventariar rotas e levantar hipóteses específicas de API"},
+                   {"name": "analisador de lógica de negócio (interno)",
+                    "purpose": "localizar decisões de negócio e hipóteses de abuso"}]
         self.session.record_tool("static_rule_engine", "aplicar regras estáticas", kind="internal")
         r.seconds = round(time.time() - t0, 3)
         r.finished = datetime.now().isoformat(timespec="seconds")
