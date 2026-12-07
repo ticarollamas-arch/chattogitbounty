@@ -40,6 +40,28 @@ etapa e responde perguntas com base em registros.
 Integração de terminal: `chattogitbounty/bounty_mode.py` (comandos `/bounty` e
 roteamento de perguntas).
 
+## Contratos e corpus
+
+- `intel/contracts.py` valida o que atravessa fronteira de módulo (achado,
+  evidência, etapa, decisão, interpretação, execução). Violação levanta
+  `ContractViolation`; não há gravação parcial.
+- `intel/corpus.py` carrega o alvo **uma vez** por investigação (2 500 arquivos /
+  24 MB) e é consumido por `codeanalysis`, `api` e `logic`; arquivos pulados
+  aparecem em `skipped` e na cobertura — não desaparecem.
+- O alvo local recebe um **fingerprint de inventário**; se o material mudar, a
+  retomada é recusada até `Investigation.refresh_target()` marcar achados como
+  antigos e evidências como `desatualizada`.
+
+## Inteligência de API e de negócio
+
+- `intel/api.py`: inventário de rotas declaradas (Flask/FastAPI, Django, Express)
+  com guarda explícita e hipóteses específicas de API (CSRF, IDOR, atribuição em
+  massa, caminho controlado). Não repete a regra SEC005 de rota sem guarda.
+- `intel/logic.py`: fluxos de negócio (pagamento, cupom, estoque, papel, saldo) e
+  hipóteses de abuso (valor/papel vindos do cliente, check-then-act, cupom sem uso
+  único, cobrança sem idempotência). Ambos rodam dentro da etapa `static_rules` e
+  registram `session.api_surface` e `session.business_logic`.
+
 ## Plano (6 ciclos, 8 etapas)
 
 | Etapa | Ciclo | Motor | Aplicável quando |

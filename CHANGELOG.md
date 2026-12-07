@@ -34,6 +34,33 @@
 - 68 testes novos (`tests/test_intel_*.py`); suíte completa em 129 passed,
   1 skip justificado (binário `file` ausente no ambiente).
 
+### Missão complementar — qualidade e arquitetura (mesma versão)
+
+- **Contratos de fronteira** (`intel/contracts.py`): achado, evidência, etapa,
+  decisão, interpretação e execução validados antes de persistir; evidência com
+  `finding_id` inexistente é recusada; `session.add_evidence` aceita vínculo e
+  método.
+- **Corpus único** (`intel/corpus.py`): uma varredura por investigação
+  (2 500 arquivos / 24 MB), compartilhada com `codeanalysis`; fim da releitura
+  divergente entre analisadores.
+- **Integridade da investigação**: fingerprint do alvo detecta deriva e bloqueia
+  retomada até `refresh_target()` explícito (achados ficam `stale`, evidências
+  `desatualizada`); sessão concluída/cancelada não reexecuta; retomada não
+  duplica achados; nova sessão não herda descobertas.
+- **Orçamento contínuo**: retomada não zera o tempo total já consumido.
+- **Escopo local**: caminho autorizado no escopo, `PATH_NOT_LISTED` bloqueante e
+  revisão exibindo os caminhos declarados.
+- **Inteligência de API** (`intel/api.py`): inventário de rotas (Flask/FastAPI,
+  Django, Express) e hipóteses API001–API004 (CSRF, IDOR, atribuição em massa,
+  caminho controlado).
+- **Lógica de negócio** (`intel/logic.py`): fluxos (pagamento, cupom, estoque,
+  papel, saldo) e hipóteses LOGIC001–LOGIC005 (valor/papel do cliente,
+  check-then-act, cupom sem uso único, pagamento sem idempotência).
+- **Interrogação ampliada**: superfície de API, lógica de negócio, interpretações
+  do modelo (nunca como fato) e aviso de achados antigos por deriva.
+- **Testes**: +40 (169 passed, 1 skip), `pyflakes` limpo, execução real por CLI
+  com alvo local. Relatório em `QUALITY_AND_ARCHITECTURE_REPORT.md`.
+
 
 ## 3.1.0-dev (2026-12-05) — Sessão de bounty, dedupe e pipeline de achados (R1–R8)
 

@@ -4,6 +4,8 @@
 **Versão resultante:** 3.2.0-dev (base auditada: 3.1.0-dev, commit `4690f6b`)
 **Branch de trabalho:** `arena/4c0be5d0-chattogitbounty`
 **Data:** 2026-12-07
+**Missão complementar (qualidade/arquitetura):** fases A–E em `ef00edc` e `8603609`,
+detalhadas em `QUALITY_AND_ARCHITECTURE_REPORT.md`
 
 Este documento descreve o que foi **de fato alterado no código**, por quê, e como
 verificar cada afirmação. Não há módulo fictício, mock de produção nem promessa de
@@ -384,6 +386,23 @@ mesmo de forma explícita.
 
 ---
 
+### 12.4 Missão complementar — módulos e testes adicionados
+
+| Arquivo | Papel |
+|---|---|
+| `intel/contracts.py` | validação de fronteira (alvo, achado, evidência, etapa, decisão, interpretação, execução) |
+| `intel/corpus.py` | varredura única do alvo compartilhada pelos analisadores |
+| `intel/api.py` | inventário de superfície HTTP e hipóteses específicas de API |
+| `intel/logic.py` | fluxos de negócio e hipóteses de abuso de lógica |
+| `tests/test_intel_contracts.py` | 18 testes de contrato/corpus/invariantes |
+| `tests/test_intel_integrity.py` | 6 testes de retomada, deriva e não herança |
+| `tests/test_intel_api_logic.py` | 8 testes de API e lógica de negócio |
+| `tests/test_intel_scoping.py` (+3), `test_intel_engine.py` (+1), `test_intel_interrogation.py` (+4) | escopo local, orçamento contínuo, interrogação ampliada |
+
+Evoluídos (sem duplicar responsabilidade): `sessions.py`, `engine.py`, `evidence.py`,
+`codeanalysis.py`, `targets.py`, `scoping.py`, `intake.py`, `control.py`,
+`interrogation.py`.
+
 ## 13. Testes executados
 
 Comando (venv, sem rede):
@@ -395,8 +414,16 @@ python -m pytest -q
 Resultado desta execução (2026-12-07, Python 3.11.2):
 
 ```
-129 passed, 1 skipped in 8.39s
+169 passed, 1 skipped in 10.72s
 ```
+
+A linha acima é a suíte final depois da missão complementar (antes dela:
+`129 passed, 1 skipped`, e antes do motor: `60 passed, 2 failed`).
+O salto de 129 → 169 vem de 40 testes novos que exercitam comportamento, não
+existência de classe: contratos recusando dados inválidos, corpus único provado
+por leitura proibida, retomada sem duplicação, deriva do alvo bloqueando,
+superfície de API e lógica de negócio com linha/trecho, orçamento contínuo e
+interrogação sem promessa de execução.
 
 Antes da mudança, a mesma suíte dava `60 passed, 2 failed` (as duas falhas eram
 ambiente: binário `file` ausente e `/root/.bashrc` ilegível; a segunda virou
@@ -468,6 +495,15 @@ aprovado.
    `~/.chattogitbounty/investigations` com permissão do diretório do app.
 8. **Isolamento é lógico, não sandbox de processo**: o motor não usa containers.
 9. Não há benchmark de tempo em repositórios grandes (limites cortam leitura).
+10. **Fingerprint do alvo** usa nome/tamanho/mtime + HEAD git; edição de conteúdo
+    que preserve os três não é detectada (deriva só é vista quando o inventário muda).
+11. **API e lógica de negócio são estáticas**: roteamento dinâmico e middleware
+    resolvido em runtime não aparecem; guarda/CSRF podem ser globais no framework.
+12. **Legado concorrente preservado**: `bounty.py`, `scope.py` e `report.py`
+    continuam no repositório; o `intel/` é a fonte de verdade da investigação e
+    nenhum módulo novo concorrente foi criado.
+13. **Interpretações do modelo** ficam em coleção própria (`session.interpretations`)
+    e não são promovidas a achado; o gerador de relatório ainda não as cita.
 
 ---
 
@@ -513,7 +549,7 @@ Artefatos em `~/.chattogitbounty/investigations/<SESSION_ID>/`.
 
 ```bash
 # 1) testes
-python -m pytest -q                     # 129 passed, 1 skipped
+python -m pytest -q                     # 169 passed, 1 skipped
 
 # 2) prova de isolamento entre dois alvos
 python -m pytest tests/test_intel_sessions.py -q
@@ -530,6 +566,15 @@ cat ~/.chattogitbounty/investigations/<SESSION_ID>/reports/05_final_report.md
 
 # 6) prova de auditoria vinculada
 grep -c '"session_id"' ~/.chattogitbounty/audit.log
+
+# 7) contratos, corpus único e integridade de retomada
+python -m pytest tests/test_intel_contracts.py tests/test_intel_integrity.py -q
+
+# 8) superfície de API e lógica de negócio
+python -m pytest tests/test_intel_api_logic.py -q
+
+# 9) relatório completo da missão de qualidade
+less QUALITY_AND_ARCHITECTURE_REPORT.md
 ```
 
 ---
