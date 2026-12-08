@@ -324,7 +324,11 @@ def forensics_memory(ctx: ToolContext, path: str, plugin: str = "windows.pslist"
       {"properties": {
           "titulo": {"type": "string"}, "programa": {"type": "string"},
           "severidade": {"type": "string", "description": "baixa|media|alta|critica"},
-          "cwe": {"type": "string"}, "resumo": {"type": "string"},
+          "cwe": {"type": "string"},
+          "cvss_vetor": {"type": "string", "description":
+              "vetor CVSS 3.1 (ex.: CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H). "
+              "O score é CALCULADO a partir dele; nunca invente score sem vetor."},
+          "resumo": {"type": "string"},
           "ativos": {"type": "array", "items": {"type": "string"}},
           "passos": {"type": "array", "items": {"type": "string"}},
           "poc": {"type": "string"}, "impacto": {"type": "string"},
@@ -334,14 +338,15 @@ def forensics_memory(ctx: ToolContext, path: str, plugin: str = "windows.pslist"
               "anexa a tabela de achados e evidências registrados via bounty_save_finding"}},
        "required": ["titulo"]}, risk="read", summary=lambda a: a.get("titulo", "")[:60])
 def make_report(ctx: ToolContext, titulo: str, programa: str = "", severidade: str = "media",
-                cwe: str = "", resumo: str = "", ativos: list | None = None,
+                cwe: str = "", cvss_vetor: str = "", resumo: str = "", ativos: list | None = None,
                 passos: list | None = None, poc: str = "", impacto: str = "",
                 remediacao: str = "", referencias: list | None = None,
                 incluir_achados: bool = False) -> str:
     case = report.new_case(titulo)
     path = report.write_report(case, titulo=titulo, programa=programa, severidade=severidade,
-                               cwe=cwe, resumo=resumo, ativos=ativos, passos=passos, poc=poc,
-                               impacto=impacto, remediacao=remediacao, referencias=referencias)
+                               cwe=cwe, cvss_vetor=cvss_vetor, resumo=resumo, ativos=ativos,
+                               passos=passos, poc=poc, impacto=impacto, remediacao=remediacao,
+                               referencias=referencias)
     extra = ""
     if incluir_achados and ctx.bounty is not None and ctx.bounty.data.get("achados"):
         _append_findings_table(path, ctx.bounty)

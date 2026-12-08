@@ -1,5 +1,27 @@
 # Changelog
 
+## 3.2.1-dev (2026-12-08) — CVSS 3.1 calculado
+
+- **`chattogitbounty/cvss.py` (novo):** calculadora de score base CVSS 3.1 a
+  partir do vetor (`AV/AC/PR/UI/S/C/I/A`), com o *roundup* oficial do FIRST.org,
+  rótulo de severidade (None/Low/Medium/High/Critical) e tradução pt-BR
+  (informativa/baixa/media/alta/critica). O score é **calculado**, nunca
+  estimado: sem vetor válido, não há número — `CVSSError` para vetor ausente,
+  malformado ou com valor inválido. Validado com os vetores de aceite 9.8, 7.5 e
+  5.3, mais *scope-changed* e local.
+- **Mapa CWE → OWASP** (`cvss.CWE_OWASP` / `owasp_de_cwe`): dado o CWE do achado,
+  aponta a classe OWASP Top 10 2021 / API Security Top 10 2023 (ex.: CWE-639 →
+  API1 BOLA, CWE-89 → A03 Injection/SQLi, CWE-918 → A10 SSRF).
+- **`report.py` / `make_report`:** o campo de severidade do relatório agora traz
+  o **CVSS 3.1 calculado** e o vetor normalizado quando `cvss_vetor` é informado;
+  o CWE ganha a classe OWASP ao lado. Removido o texto de exemplo (`CVSS 3.1
+  (ex.: 5.x)`) que simulava um score. Sem vetor, o relatório diz "CVSS não
+  calculado" em vez de inventar. Vetor inválido é sinalizado sem quebrar o
+  relatório.
+- **`tests/test_cvss.py` (novo):** 33 testes — vetores conhecidos, roundup,
+  rótulos, vetores inválidos, CWE→OWASP e a ligação no `report.py` (não inventa
+  score). Suíte total: 203 testes passando.
+
 ## 3.2.0-dev (2026-12-07) — CyberHunt Intelligence Engine
 
 - **Isolamento real entre investigações.** Uma sessão = um diretório

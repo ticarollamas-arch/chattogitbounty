@@ -12,6 +12,7 @@ import time
 import unicodedata
 from pathlib import Path
 
+from . import cvss
 from .config import CASES_DIR
 
 
@@ -37,14 +38,32 @@ def add_evidence(case: str | Path, label: str, conteudo: str) -> str:
     return str(fp)
 
 
-_CVSS = {"baixa": "CVSS 3.1 (ex.: 3.1 AV:N/AC:H/...)", "media": "CVSS 3.1 (ex.: 5.x)",
-         "alta": "CVSS 3.1 (ex.: 7.x–8.x)", "critica": "CVSS 3.1 (ex.: 9.x–10)"}
+def _cvss_linha(cvss_vetor: str, severidade: str) -> tuple[str, str]:
+    """Devolve (linha_severidade, linha_cvss). CVSS é CALCULADO do vetor, nunca inventado.
+
+    Sem vetor: não há score. A severidade declarada é mantida, mas marcada como não
+    calculada — um relatório para HackerOne/Bugcrowd não deve carregar score estimado.
+    """
+    if cvss_vetor:
+        try:
+            r = cvss.score(cvss_vetor)
+            sev = r.severidade
+            linha_sev = f"- **Severidade:** {sev} (CVSS 3.1 **{r.base:.1f}** · {r.rotulo})"
+            linha_cvss = f"- **Vetor CVSS 3.1:** `{r.vetor}`"
+            return linha_sev, linha_cvss
+        except cvss.CVSSError as exc:
+            linha_sev = f"- **Severidade:** {severidade} (vetor CVSS inválido: {exc})"
+            return linha_sev, "- **Vetor CVSS 3.1:** _(vetor inválido — corrija e refaça)_"
+    linha_sev = f"- **Severidade:** {severidade} (CVSS não calculado)"
+    linha_cvss = "- **Vetor CVSS 3.1:** _(informe o vetor AV:/AC:/PR:/UI:/S:/C:/I:/A: para calcular)_"
+    return linha_sev, linha_cvss
 
 
 def write_report(case: str | Path, *, titulo: str, programa: str = "", severidade: str = "media",
                  cwe: str = "", resumo: str = "", ativos: list[str] | None = None,
                  passos: list[str] | None = None, poc: str = "", impacto: str = "",
                  remediacao: str = "", referencias: list[str] | None = None,
+                 cvss_vetor: str = "",
                  autor: str = "Ana Caroline Lamas — CyberHuntLab") -> str:
     case = Path(case)
     case.mkdir(parents=True, exist_ok=True)
@@ -52,11 +71,15 @@ def write_report(case: str | Path, *, titulo: str, programa: str = "", severidad
     passos = passos or []
     referencias = referencias or []
     evid = sorted((case / "evidencias").glob("*")) if (case / "evidencias").exists() else []
+    linha_sev, linha_cvss = _cvss_linha(cvss_vetor, severidade)
+    owasp = cvss.owasp_de_cwe(cwe)
+    cwe_linha = f"- **CWE:** {cwe or '-'}" + (f" → {owasp}" if owasp else "")
     md = [
         f"# {titulo}", "",
         f"- **Programa/Escopo:** {programa or '-'}",
-        f"- **Severidade:** {severidade} ({_CVSS.get(severidade.lower(), 'CVSS 3.1')})",
-        f"- **CWE:** {cwe or '-'}",
+        linha_sev,
+        linha_cvss,
+        cwe_linha,
         f"- **Autora:** {autor}",
         f"- **Data:** {time.strftime('%Y-%m-%d %H:%M')}", "",
         "## Resumo", resumo or "_(preencher)_", "",
